@@ -2472,7 +2472,9 @@ fn open_formats(ui: &App, sh: &Sh, url: &str, audio: bool) {
                     ui.set_fmt_chapter_count(chapters);
                     ui.set_fmt_clip_start(engine::clock(0).into());
                     ui.set_fmt_clip_end(engine::clock(dur_u).into());
-                    ui.set_fmt_clip_label(format!("{} - {}", engine::clock(0), engine::clock(dur_u)).into());
+                    ui.set_fmt_clip_start_frac(0.0);
+                    ui.set_fmt_clip_end_frac(1.0);
+                    ui.set_fmt_clip_label(format!("{} / {}", engine::clock(0), engine::clock(dur_u)).into());
                     match thumb.and_then(|p| Image::load_from_path(&p).ok()) {
                         Some(img) => {
                             ui.set_fmt_thumb(img);
@@ -2557,8 +2559,24 @@ fn wire_formats(ui: &App, sh: &Sh) {
         ui.set_fmt_clipping(next);
         if next {
             ui.set_fmt_splitting(false);
-            ui.set_fmt_clip_dialog_open(true);
         }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_clip_drag(move |sf, ef| {
+        let ui = weak.unwrap();
+        let mut g = s.fmt.lock().unwrap();
+        let Some(c) = g.as_mut() else { return };
+        let max_dur = c.duration.round().max(1.0) as u64;
+        let mut start = ((sf.clamp(0.0, 1.0) as f64) * max_dur as f64).round() as u64;
+        let mut end = ((ef.clamp(0.0, 1.0) as f64) * max_dur as f64).round() as u64;
+        if start >= end {
+            if end < max_dur { end = start + 1; } else { start = end.saturating_sub(1); }
+        }
+        c.clip_start = start;
+        c.clip_end = end;
+        ui.set_fmt_clip_start(engine::clock(start).into());
+        ui.set_fmt_clip_end(engine::clock(end).into());
+        ui.set_fmt_clip_label(format!("{} / {}", engine::clock(start), engine::clock(end)).into());
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_fmt_clip_save(move || {
@@ -2577,9 +2595,12 @@ fn wire_formats(ui: &App, sh: &Sh) {
         }
         c.clip_start = start;
         c.clip_end = end;
+        let denom = max_dur.max(1) as f32;
+        ui.set_fmt_clip_start_frac((start as f32 / denom).clamp(0.0, 1.0));
+        ui.set_fmt_clip_end_frac((end as f32 / denom).clamp(0.0, 1.0));
         ui.set_fmt_clip_start(engine::clock(start).into());
         ui.set_fmt_clip_end(engine::clock(end).into());
-        ui.set_fmt_clip_label(format!("{} - {}", engine::clock(start), engine::clock(end)).into());
+        ui.set_fmt_clip_label(format!("{} / {}", engine::clock(start), engine::clock(end)).into());
         ui.set_fmt_clip_dialog_open(false);
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
@@ -3637,8 +3658,19 @@ fn switch_dialog(ui: &App, sh: &Sh, key: &str) {
             let path = sh.data.join("archive.txt");
             *sh.pending.lock().unwrap() = Pending::Archive;
             ui.set_text_title("Edit file".into());
+            ui.set_text_label("archive.txt".into());
+            ui.set_text_body("".into());
             ui.set_text_hint("".into());
+            ui.set_text_error("".into());
+            ui.set_text_extras(false);
+            ui.set_text_mono(true);
             ui.set_text_multiline(true);
+            if let Some(ic) = load_icon("outlined_edit") {
+                ui.set_text_icon(ic);
+                ui.set_text_has_icon(true);
+            } else {
+                ui.set_text_has_icon(false);
+            }
             ui.set_text_value(std::fs::read_to_string(path).unwrap_or_default().into());
             ui.set_text_open(true);
         }

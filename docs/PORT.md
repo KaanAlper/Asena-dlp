@@ -55,13 +55,13 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [x] `ui/page/downloadv2/ActionSheet.kt` (517 lines)
 - [~] `ui/page/downloadv2/configure/DownloadDialogV2.kt` (1177 lines) — type chips/segmented, Preset+Custom cards, ConfigurePagePlaylistVariant (multi-link), additional settings (Cookies + CookiesQuickSettingsDialog, Subtitles, Thumbnail), action buttons, scrollable error page, quick dialogs
 - [~] `ui/page/downloadv2/configure/DownloadDialogViewModel.kt` (236 lines)
-- [~] `ui/page/downloadv2/configure/FormatPage.kt` (1089 lines) — suggested/audio/video cards, subtitles, rename, clip range bar + VideoClipDialog, split by chapter bar, thumbnail preview dialog, abs_hint done (clip uses dialog inputs instead of draggable range slider)
+- [x] `ui/page/downloadv2/configure/FormatPage.kt` (1089 lines) — suggested/audio/video cards, subtitles, rename, draggable VideoRangeSlider + VideoClipDialog, split by chapter bar, thumbnail preview dialog, abs_hint done
 - [~] `ui/page/downloadv2/configure/InputUrlDialog.kt` (548 lines) — InputUrlPage, Paste URL / Select from N links / Saved links chips, URLSelectionDialog (Select all + checkboxes), SavedUrlDialogImpl (radio + delete button instead of swipe-to-dismiss)
 - [x] `ui/page/downloadv2/configure/PlaylistSelectionPage.kt` (390 lines)
 - [ ] `ui/page/downloadv2/DownloadPageV2.kt` (815 lines)
 - [ ] `ui/page/downloadv2/TopBarNestedScrollConnection.kt` (95 lines)
 - [x] `ui/page/downloadv2/VideoCardV2.kt` (666 lines)
-- [ ] `ui/page/download/VideoSectionSlider.kt` (365 lines)
+- [x] `ui/page/download/VideoSectionSlider.kt` (365 lines)
 - [x] `ui/page/NavigationDrawer.kt` (430 lines) — modal drawer + wide-window NavigationRail (`>= 720px`) done (Seal-only Sponsor left out)
 - [x] `ui/page/settings/about/AboutPage.kt` (267 lines) — Seal-only Sponsor/Telegram/Matrix rows left out
 - [~] `ui/page/settings/about/CreditsPage.kt` (138 lines) — list ported, illustration not
@@ -80,7 +80,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [~] `ui/page/settings/format/FormatSettingDialogs.kt` (982 lines)
 - [x] `ui/page/settings/format/SubtitlePreference.kt` (253 lines)
 - [x] `ui/page/settings/general/AdvancedSettingDialogs.kt` (102 lines)
-- [~] `ui/page/settings/general/GeneralDownloadPreferences.kt` (543 lines) — archive editor is simpler
+- [x] `ui/page/settings/general/GeneralDownloadPreferences.kt` (543 lines)
 - [~] `ui/page/settings/general/YtdlpUpdateDialog.kt` (212 lines) — interval dropdown cycles on tap
 - [x] `ui/page/settings/interaction/InteractionPreferencePage.kt` (78 lines)
 - [x] `ui/page/settings/interaction/InterfaceCustomizationDialogs.kt` (56 lines)
