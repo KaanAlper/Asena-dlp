@@ -29,7 +29,8 @@ permissions:
 
 concurrency:
   group: build-${{ github.event_name }}-${{ github.ref }}-${{ inputs.version }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'workflow_call' }}
+  # a newer push must not cancel a long Android build that is nearly done
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -79,6 +80,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
+          # the first Android build is long (Skia); keep what compiled even if a later step fails
+          cache-on-failure: true
 
       # Built from source: the prebuilt download of cargo-ndk is not reliable. rust-cache keeps it.
       - name: Install cargo-ndk

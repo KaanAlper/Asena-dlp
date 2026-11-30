@@ -739,6 +739,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         app_status: Mutex::new(String::new()),
     });
 
+    platform::notifications_init();
     let ui = App::new().expect("window");
     apply_theme(&ui, &settings);
     ui.set_tasks(model::<TaskItem>(vec![]));
@@ -759,8 +760,12 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     let share_timer = slint::Timer::default();
     {
         let weak = ui.as_weak();
+        let cancel_sh = sh.clone();
         share_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(700), move || {
             let Some(ui) = weak.upgrade() else { return };
+            for id in platform::take_cancels() {
+                cancel_task(&cancel_sh, &weak, id);
+            }
             if let Some(raw) = platform::take_shared_text() {
                 match text::url_from_shared(&raw) {
                     Some(u) => ui.set_pending_share(u.into()),
@@ -1184,6 +1189,9 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>, items: Optio
         toast(ui, "Allow \"All files access\" for Asena, then download again.");
         return;
     }
+    if sh.settings.lock().unwrap().on("notification") {
+        platform::request_notification_permission();
+    }
     let st = sh.settings.lock().unwrap().clone();
     // Seal: the configure dialog edits the DownloadPreferences of this one download.
     let mut prefs = Prefs::from_settings(&st, &sh.data);
@@ -1353,9 +1361,34 @@ fn restore_backup(ui: &App, sh: &Sh) {
     }
 }
 
+fn task_title(sh: &Shared, id: i32) -> String {
+    sh.meta.lock().unwrap().get(&id).map(|m| if m.title.is_empty() { m.url.clone() } else { m.title.clone() }).unwrap_or_default()
+}
+
+fn notifications_on(sh: &Shared) -> bool {
+    sh.settings.lock().unwrap().on("notification") && platform::notifications_permitted()
+}
+
+/// What Seal's DownloaderV2 tells NotificationUtil when a task changes state.
+fn notify_state(sh: &Shared, id: i32, st: &DState) {
+    match st {
+        DState::Canceled { .. } => platform::notify_cancel(id),
+        DState::Completed { path } if notifications_on(sh) => {
+            let text = if path.is_some() { "Download finished. Tap to open." } else { "Finished" };
+            platform::notify_finish(id, &task_title(sh, id), text, path.as_deref().unwrap_or(""));
+        }
+        DState::Error { action, message } if notifications_on(sh) => {
+            let text = if *action == Action::FetchInfo { "Could not fetch video info" } else { "Could not download file" };
+            platform::notify_error(id, &task_title(sh, id), text, message);
+        }
+        _ => {}
+    }
+}
+
 /// Moves a task to a new state, shows it, saves the backup and lets the queue look for more work.
 fn set_state(sh: &Sh, weak: &Weak<App>, id: i32, st: DState) {
     sh.states.lock().unwrap().insert(id, st.clone());
+    notify_state(sh, id, &st);
     let (ui_state, detail, progress) = row_for(&st);
     if let DState::Completed { path: Some(p) } = &st {
         sh.files.lock().unwrap().insert(id, p.clone());
@@ -1375,6 +1408,9 @@ fn set_state(sh: &Sh, weak: &Weak<App>, id: i32, st: DState) {
 
 /// `doYourWork`: start what the queue rules allow. Runs on the UI thread.
 fn pump(sh: &Sh, weak: &Weak<App>) {
+    // App.startService / stopService: the foreground service lives while something is running
+    let working = sh.states.lock().unwrap().values().filter(|s| s.is_working()).count();
+    platform::service(working > 0);
     loop {
         let next = {
             let order = sh.order.lock().unwrap();
@@ -1413,6 +1449,9 @@ fn progress_events(weak: &Weak<App>, sh: &Sh, id: i32) -> impl FnMut(Ev) {
             last = pct;
             let text = format!("{stage} · {:.1}% · {speed} · ETA {eta}", pct * 100.0);
             s.states.lock().unwrap().insert(id, DState::Running { progress: pct, text: text.clone() });
+            if notifications_on(&s) {
+                platform::notify_progress(id, &task_title(&s, id), (pct * 100.0) as i32, &text);
+            }
             ui_do(&w, move |ui| {
                 with_task(ui, id, |r| {
                     r.progress = pct;

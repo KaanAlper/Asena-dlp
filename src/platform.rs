@@ -22,7 +22,9 @@ pub fn mime_for(path: &Path) -> &'static str {
 #[cfg(target_os = "android")]
 mod imp {
     use super::*;
-    use jni::objects::{JObject, JString, JValue};
+    use jni::objects::{JClass, JObject, JString, JValue};
+    use jni::sys::jint;
+    use std::sync::Mutex;
     use jni::{JNIEnv, JavaVM};
 
     fn with_env<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) -> Option<R> {
@@ -39,6 +41,17 @@ mod imp {
 
     fn jstr<'a>(env: &mut JNIEnv<'a>, s: &str) -> jni::errors::Result<JObject<'a>> {
         Ok(env.new_string(s)?.into())
+    }
+
+    /// Rust runs on threads Java did not create, where `find_class` only sees system classes. App and
+    /// library classes (FileProvider, our Notifier) have to be loaded through the activity's class loader.
+    fn app_class<'a>(env: &mut JNIEnv<'a>, act: &JObject, name: &str) -> jni::errors::Result<JClass<'a>> {
+        let loader = env.call_method(act, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let n = jstr(env, name)?;
+        let c = env
+            .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&n)])?
+            .l()?;
+        Ok(JClass::from(c))
     }
 
     fn rust_string(env: &mut JNIEnv, o: JObject) -> jni::errors::Result<String> {
@@ -208,9 +221,10 @@ mod imp {
         let authority = jstr(env, &format!("{pkg}.fileprovider"))?;
         let p = jstr(env, &path.to_string_lossy())?;
         let file = env.new_object("java/io/File", "(Ljava/lang/String;)V", &[JValue::Object(&p)])?;
+        let fp = app_class(env, act, "androidx.core.content.FileProvider")?;
         let uri = env
             .call_static_method(
-                "androidx/core/content/FileProvider",
+                fp,
                 "getUriForFile",
                 "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
                 &[JValue::Object(act), JValue::Object(&authority), JValue::Object(&file)],
@@ -226,6 +240,98 @@ mod imp {
             &[JValue::Object(&uri), JValue::Object(&mime)],
         )?;
         start(env, act, &intent, NEW_TASK | GRANT_READ)
+    }
+
+    static CANCELS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+
+    /// The notification's Cancel button (ActionReceiver.java) lands here.
+    #[no_mangle]
+    pub extern "system" fn Java_dev_asena_dlp_Notifier_nativeCancel(_env: JNIEnv, _class: JClass, id: jint) {
+        CANCELS.lock().unwrap().push(id);
+    }
+
+    pub fn take_cancels() -> Vec<i32> {
+        std::mem::take(&mut *CANCELS.lock().unwrap())
+    }
+
+    fn notifier<R>(f: impl FnOnce(&mut JNIEnv, &JObject, JClass) -> jni::errors::Result<R>) -> Option<R> {
+        with_env(|env, act| {
+            let c = app_class(env, act, "dev.asena.dlp.Notifier")?;
+            f(env, act, c)
+        })
+    }
+
+    pub fn notifications_init() {
+        notifier(|env, act, c| {
+            env.call_static_method(c, "init", "(Landroid/content/Context;)V", &[JValue::Object(act)])?;
+            Ok(())
+        });
+    }
+
+    pub fn notifications_permitted() -> bool {
+        notifier(|env, act, c| env.call_static_method(c, "permitted", "(Landroid/content/Context;)Z", &[JValue::Object(act)])?.z())
+            .unwrap_or(true)
+    }
+
+    pub fn request_notification_permission() {
+        notifier(|env, act, c| {
+            env.call_static_method(c, "requestPermission", "(Landroid/app/Activity;)V", &[JValue::Object(act)])?;
+            Ok(())
+        });
+    }
+
+    pub fn notify_progress(id: i32, title: &str, percent: i32, text: &str) {
+        notifier(|env, act, c| {
+            let (t, x) = (jstr(env, title)?, jstr(env, text)?);
+            env.call_static_method(
+                c,
+                "progress",
+                "(Landroid/content/Context;ILjava/lang/String;ILjava/lang/String;)V",
+                &[JValue::Object(act), JValue::Int(id), JValue::Object(&t), JValue::Int(percent), JValue::Object(&x)],
+            )?;
+            Ok(())
+        });
+    }
+
+    pub fn notify_finish(id: i32, title: &str, text: &str, path: &str) {
+        notifier(|env, act, c| {
+            let (t, x, p) = (jstr(env, title)?, jstr(env, text)?, jstr(env, path)?);
+            env.call_static_method(
+                c,
+                "finish",
+                "(Landroid/content/Context;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Object(act), JValue::Int(id), JValue::Object(&t), JValue::Object(&x), JValue::Object(&p)],
+            )?;
+            Ok(())
+        });
+    }
+
+    pub fn notify_error(id: i32, title: &str, text: &str, report: &str) {
+        notifier(|env, act, c| {
+            let (t, x, r) = (jstr(env, title)?, jstr(env, text)?, jstr(env, report)?);
+            env.call_static_method(
+                c,
+                "error",
+                "(Landroid/content/Context;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Object(act), JValue::Int(id), JValue::Object(&t), JValue::Object(&x), JValue::Object(&r)],
+            )?;
+            Ok(())
+        });
+    }
+
+    pub fn notify_cancel(id: i32) {
+        notifier(|env, act, c| {
+            env.call_static_method(c, "cancel", "(Landroid/content/Context;I)V", &[JValue::Object(act), JValue::Int(id)])?;
+            Ok(())
+        });
+    }
+
+    /// Seal's `App.startService` / `stopService`.
+    pub fn service(on: bool) {
+        notifier(|env, act, c| {
+            env.call_static_method(c, "service", "(Landroid/content/Context;Z)V", &[JValue::Object(act), JValue::Bool(on as u8)])?;
+            Ok(())
+        });
     }
 
     pub fn open_file(path: &Path) -> Result<(), String> {
@@ -263,6 +369,19 @@ mod imp {
     pub fn take_shared_text() -> Option<String> {
         None
     }
+    pub fn take_cancels() -> Vec<i32> {
+        Vec::new()
+    }
+    pub fn notifications_init() {}
+    pub fn notifications_permitted() -> bool {
+        true
+    }
+    pub fn request_notification_permission() {}
+    pub fn notify_progress(_id: i32, _title: &str, _percent: i32, _text: &str) {}
+    pub fn notify_finish(_id: i32, _title: &str, _text: &str, _path: &str) {}
+    pub fn notify_error(_id: i32, _title: &str, _text: &str, _report: &str) {}
+    pub fn notify_cancel(_id: i32) {}
+    pub fn service(_on: bool) {}
     pub fn storage_ok() -> bool {
         true
     }
