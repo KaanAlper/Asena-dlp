@@ -1,7 +1,7 @@
-import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip } from "theme.slint";
+import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem } from "theme.slint";
 import { Palette } from "std-widgets.slint";
 import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Radio, Checkbox, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
-export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip }
+export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem }
 
 /// Seal's VideoCardV2: a Card with the thumbnail on top (state label, action button, duration over it),
 /// then title, uploader and the more button.
@@ -169,6 +169,7 @@ component SheetChip inherits Rectangle {
 component AssistChip inherits Rectangle {
     in property <string> text;
     in property <image> icon;
+    in property <color> icon-tint: Theme.accent;
     callback clicked();
     height: 32px;
     width: lay.preferred-width;
@@ -180,10 +181,141 @@ component AssistChip inherits Rectangle {
         padding-left: 8px;
         padding-right: 16px;
         spacing: 8px;
-        Image { source: root.icon; colorize: Theme.accent; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+        Image { source: root.icon; colorize: root.icon-tint; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
         Text { text: root.text; color: Theme.text; font-size: 14px; font-weight: 500; vertical-alignment: center; }
     }
     ca := TouchArea { clicked => { root.clicked(); } }
+}
+
+/// FlatButtonChip (Chips.kt): borderless elevated chip used in CustomCommandTaskItem.
+component FlatChip inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <color> icon-tint: Theme.accent;
+    callback clicked();
+    height: 32px;
+    width: lay.preferred-width;
+    border-radius: 8px;
+    background: ca.pressed ? Theme.surface-hi : Theme.container-lowest;
+    lay := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 8px;
+        Image { source: root.icon; colorize: root.icon-tint; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+        Text { text: root.text; color: Theme.text; font-size: 13px; font-weight: 500; vertical-alignment: center; }
+    }
+    ca := TouchArea { clicked => { root.clicked(); } }
+}
+
+/// CustomCommandTaskItem (DownloadQueueItem.kt)
+component CmdTaskCard inherits Rectangle {
+    in property <CmdTaskItem> task;
+    callback show-log();
+    callback copy-log();
+    callback copy-error();
+    callback cancel();
+    callback restart();
+    property <color> accent: task.state == 3 ? Theme.ok : task.state == 2 ? Theme.muted : task.state == 1 ? Theme.danger : Theme.accent;
+    background: Theme.surface;
+    border-radius: Theme.r-card;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 0px;
+            alignment: stretch;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                if task.state == 3: Image { source: @image-url("icons/m/filled_check_circle.svg"); colorize: root.accent; width: 24px; height: 24px; x: 8px; y: 8px; }
+                if task.state == 2: Image { source: @image-url("icons/m/filled_cancel.svg"); colorize: root.accent; width: 24px; height: 24px; x: 8px; y: 8px; }
+                if task.state == 1: Image { source: @image-url("icons/m/filled_error.svg"); colorize: root.accent; width: 24px; height: 24px; x: 8px; y: 8px; }
+                if task.state == 0: Rectangle {
+                    x: 8px;
+                    y: 8px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    border-width: 3px;
+                    border-color: Theme.border;
+                    if task.progress > 0.005: Path {
+                        width: 24px;
+                        height: 24px;
+                        stroke: root.accent;
+                        stroke-width: 3px;
+                        MoveTo { x: 12; y: 1.5; }
+                        ArcTo {
+                            radius-x: 10.5;
+                            radius-y: 10.5;
+                            x: 12 + 10.5 * sin(min(task.progress, 0.999) * 360deg);
+                            y: 12 - 10.5 * cos(min(task.progress, 0.999) * 360deg);
+                            large-arc: task.progress > 0.5;
+                            sweep: true;
+                        }
+                    }
+                    if task.progress <= 0.005: Path {
+                        width: 24px;
+                        height: 24px;
+                        stroke: root.accent;
+                        stroke-width: 3px;
+                        MoveTo { x: 12; y: 1.5; }
+                        ArcTo {
+                            radius-x: 10.5;
+                            radius-y: 10.5;
+                            x: 22.5;
+                            y: 12;
+                            large-arc: false;
+                            sweep: true;
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding-left: 8px;
+                padding-right: 8px;
+                alignment: center;
+                spacing: 2px;
+                Text { text: task.template-name; color: Theme.text; font-size: 14px; font-weight: 500; overflow: elide; }
+                Text { text: task.url; color: Theme.muted; font-size: 13px; overflow: elide; }
+            }
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: la.pressed ? Theme.surface-hi : Theme.container-lowest;
+                Image { source: @image-url("icons/m/outlined_unfold_more.svg"); colorize: Theme.muted; width: 22px; height: 22px; x: 9px; y: 9px; }
+                la := TouchArea { clicked => { root.show-log(); } }
+            }
+        }
+        Rectangle {
+            height: 58px;
+            Text {
+                x: 8px;
+                y: 4px;
+                width: parent.width - 16px;
+                height: 50px;
+                text: task.progress-text;
+                font-family: "monospace";
+                font-size: 12px;
+                color: task.state == 1 ? Theme.danger : Theme.muted;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+        Flickable {
+            height: 36px;
+            content-width: chips-row.preferred-width;
+            chips-row := HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                FlatChip { icon: @image-url("icons/m/outlined_content_copy.svg"); text: "Copy log"; clicked => { root.copy-log(); } }
+                if task.state == 1: FlatChip { icon: @image-url("icons/m/outlined_error_outline.svg"); icon-tint: Theme.danger; text: "Copy report"; clicked => { root.copy-error(); } }
+                if task.state == 0: FlatChip { icon: @image-url("icons/m/outlined_cancel.svg"); icon-tint: Theme.muted; text: "Cancel"; clicked => { root.cancel(); } }
+                if task.state == 2 || task.state == 1: FlatChip { icon: @image-url("icons/m/outlined_restart_alt.svg"); text: "Restart"; clicked => { root.restart(); } }
+            }
+        }
+    }
 }
 
 /// SingleChoiceItem (DownloadDialogV2.kt): the corner goes from 16 to 28 when selected.
@@ -284,7 +416,8 @@ export component App inherits Window {
     preferred-height: 800px;
     default-font-size: 15px;
 
-    // 0 home, 1 preference list, 2 command templates, 3 template editor
+    // 0 home, 1 preference list, 2 command templates, 3 template editor,
+    // 4 playlist, 5 downloads, 6 format selection, 7 running tasks, 8 task log
     in-out property <int> page: 0;
 
     // ----- home -----
@@ -458,6 +591,26 @@ export component App inherits Window {
     in property <[ShortcutItem]> shortcuts;
     in property <bool> use-custom: false;
 
+    // ----- running tasks & log (TaskListPage.kt, TaskLogPage.kt) -----
+    in property <[CmdTaskItem]> cmd-tasks;
+    in-out property <bool> cmd-sheet-open: false;
+    in-out property <string> cmd-url;
+    in property <int> cmd-log-id: -1;
+    in property <int> cmd-log-state: 0;
+    in property <string> cmd-log-text;
+    in-out property <bool> cmd-log-expand: false;
+    callback cmd-new-open();
+    callback cmd-paste();
+    callback cmd-start();
+    callback cmd-template-pick();
+    callback cmd-template-edit();
+    callback cmd-template-new();
+    callback cmd-show-log(int);
+    callback cmd-copy-log(int);
+    callback cmd-copy-error(int);
+    callback cmd-cancel(int);
+    callback cmd-restart(int);
+
     // ----- dialogs -----
     in property <bool> choice-open: false;
     in property <string> choice-title;
@@ -536,6 +689,100 @@ export component App inherits Window {
     callback docs();
     callback install-update();
     changed tpl-text => { root.template-edited(); }
+
+    // =================== running tasks (TaskListPage.kt) ===================
+    if root.page == 7: Rectangle {
+        VerticalLayout {
+            HorizontalLayout {
+                height: 64px;
+                padding-left: 4px;
+                spacing: 4px;
+                IconButton { source: @image-url("icons/m/outlined_arrow_back.svg"); clicked => { root.go-back(); } }
+                Text { text: "Running tasks"; font-size: 18px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: cmd-list.preferred-height;
+                cmd-list := VerticalLayout {
+                    width: parent.width;
+                    padding: 24px;
+                    padding-bottom: 96px;
+                    spacing: 12px;
+                    alignment: start;
+                    for t in root.cmd-tasks: CmdTaskCard {
+                        task: t;
+                        show-log => { root.cmd-show-log(t.id); }
+                        copy-log => { root.cmd-copy-log(t.id); }
+                        copy-error => { root.cmd-copy-error(t.id); }
+                        cancel => { root.cmd-cancel(t.id); }
+                        restart => { root.cmd-restart(t.id); }
+                    }
+                }
+            }
+        }
+        // FloatingActionButton: Icons.Outlined.Add, R.string.new_task
+        Rectangle {
+            x: parent.width - 56px - 22px;
+            y: parent.height - 56px - 34px;
+            width: 56px;
+            height: 56px;
+            border-radius: Theme.r-fab;
+            background: nta.pressed ? Theme.accent-dim : Theme.accent-bg;
+            Icon { source: @image-url("icons/m/outlined_add.svg"); tint: Theme.on-accent-container; width: 24px; height: 24px; }
+            nta := TouchArea { clicked => { root.cmd-new-open(); } }
+        }
+    }
+
+    // =================== task log (TaskLogPage.kt) ===================
+    if root.page == 8: Rectangle {
+        VerticalLayout {
+            HorizontalLayout {
+                height: 64px;
+                padding-left: 4px;
+                spacing: 4px;
+                IconButton { source: @image-url("icons/m/outlined_close.svg"); clicked => { root.go-back(); } }
+                Text { text: "Log"; font-size: 18px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: log-box.preferred-height;
+                content-width: root.cmd-log-expand ? max(self.width, log-txt.preferred-width + 40px) : self.width;
+                log-box := VerticalLayout {
+                    width: parent.content-width;
+                    padding-top: 12px;
+                    padding-bottom: 16px;
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    alignment: start;
+                    log-txt := Text {
+                        text: root.cmd-log-text;
+                        font-family: "monospace";
+                        font-size: 13px;
+                        color: Theme.text;
+                        wrap: root.cmd-log-expand ? no-wrap : word-wrap;
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            Flickable {
+                height: 52px;
+                content-width: log-bar.preferred-width;
+                log-bar := HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 8px;
+                    padding-bottom: 12px;
+                    spacing: 8px;
+                    alignment: start;
+                    AssistChip { icon: @image-url("icons/m/outlined_content_copy.svg"); text: "Copy log"; clicked => { root.cmd-copy-log(root.cmd-log-id); } }
+                    if root.cmd-log-state == 1: AssistChip { icon: @image-url("icons/m/outlined_error_outline.svg"); icon-tint: Theme.danger; text: "Copy report"; clicked => { root.cmd-copy-error(root.cmd-log-id); } }
+                    if root.cmd-log-state == 0: AssistChip { icon: @image-url("icons/m/outlined_cancel.svg"); icon-tint: Theme.muted; text: "Cancel"; clicked => { root.cmd-cancel(root.cmd-log-id); } }
+                    if root.cmd-log-state == 2 || root.cmd-log-state == 1: AssistChip { icon: @image-url("icons/m/outlined_restart_alt.svg"); text: "Restart"; clicked => { root.cmd-restart(root.cmd-log-id); } }
+                    if !root.cmd-log-expand: AssistChip { icon: @image-url("icons/m/outlined_unfold_more.svg"); text: "Expand"; clicked => { root.cmd-log-expand = true; } }
+                }
+            }
+        }
+    }
 
     // =================== format selection ===================
     if root.page == 6: Rectangle {
@@ -905,7 +1152,7 @@ export component App inherits Window {
                 height: 64px;
                 IconButton { source: @image-url("icons/m/outlined_settings.svg"); clicked => { root.open-page("settings"); } }
                 Rectangle { }
-                IconButton { source: @image-url("icons/m/outlined_terminal.svg"); clicked => { root.open-page("templates"); } }
+                IconButton { source: @image-url("icons/m/outlined_terminal.svg"); clicked => { root.open-page("tasks"); } }
                 IconButton { source: @image-url("icons/m/outlined_subscriptions.svg"); clicked => { root.hist-open(); } }
             }
             Flickable {
@@ -993,15 +1240,6 @@ export component App inherits Window {
                     }
                 }
             }
-        }
-        if root.toast != "": Rectangle {
-            x: 16px;
-            y: parent.height - 88px - self.height;
-            width: parent.width - 120px;
-            height: toast-text.preferred-height + 24px;
-            background: Theme.surface-hi;
-            border-radius: Theme.r;
-            toast-text := Text { x: 14px; width: parent.width - 28px; text: root.toast; color: Theme.text; font-size: 14px; wrap: word-wrap; vertical-alignment: center; height: parent.height; }
         }
         // the two FABs, as in Seal
         Rectangle {
@@ -1483,6 +1721,77 @@ export component App inherits Window {
         }
     }
 
+    // =================== new custom command task sheet (TaskCreatorDialogContent) ===================
+    Modal { open: root.cmd-sheet-open; dismissed => { root.cmd-sheet-open = false; } }
+    Rectangle {
+        visible: root.cmd-sheet-open;
+        width: parent.width;
+        height: min(cmd-sheet-box.preferred-height + 6px, parent.height * 0.9);
+        y: root.cmd-sheet-open ? parent.height - self.height : parent.height;
+        animate y { duration: 240ms; easing: ease-out; }
+        background: Theme.surface;
+        border-top-left-radius: Theme.r-dialog;
+        border-top-right-radius: Theme.r-dialog;
+        TouchArea { }
+        Flickable {
+            content-height: cmd-sheet-box.preferred-height;
+            cmd-sheet-box := VerticalLayout {
+                width: parent.width;
+                padding-top: 10px;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-bottom: 24px;
+                spacing: 0px;
+                alignment: start;
+                Rectangle {
+                    height: 14px;
+                    Rectangle { width: 36px; height: 4px; background: Theme.border; border-radius: 2px; }
+                }
+                Image { source: @image-url("icons/m/outlined_add.svg"); colorize: Theme.text; width: 24px; height: 24px; x: (parent.width - self.width) / 2; }
+                Rectangle { height: 16px; }
+                Text { text: "New download task"; font-size: 24px; color: Theme.text; horizontal-alignment: center; wrap: word-wrap; }
+                Rectangle { height: 16px; }
+                Text { text: "Run yt-dlp command with custom template"; font-size: 14px; color: Theme.muted; horizontal-alignment: center; wrap: word-wrap; }
+                Rectangle { height: 24px; }
+                HorizontalLayout {
+                    spacing: 4px;
+                    cmd-url-field := Field {
+                        horizontal-stretch: 1;
+                        text <=> root.cmd-url;
+                        placeholder: "Video link";
+                        multiline: true;
+                        mono: true;
+                        min-height: 88px;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        if root.cmd-url != "": IconButton { source: @image-url("icons/m/outlined_clear.svg"); tint: Theme.muted; clicked => { root.cmd-url = ""; } }
+                        if root.cmd-url == "": IconButton { source: @image-url("icons/m/outlined_content_paste.svg"); tint: Theme.muted; clicked => { root.cmd-paste(); } }
+                    }
+                }
+                Rectangle { height: 12px; }
+                Flickable {
+                    height: 36px;
+                    content-width: cmd-tpl-row.preferred-width;
+                    cmd-tpl-row := HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        AssistChip { icon: @image-url("icons/m/outlined_code.svg"); text: root.template-name; clicked => { root.cmd-template-pick(); } }
+                        AssistChip { icon: @image-url("icons/m/outlined_edit.svg"); text: "Edit \"" + root.template-name + "\""; clicked => { root.cmd-template-edit(); } }
+                        AssistChip { icon: @image-url("icons/m/outlined_new_label.svg"); text: "New template"; clicked => { root.cmd-template-new(); } }
+                    }
+                }
+                Rectangle { height: 24px; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 12px;
+                    Btn { text: "Cancel"; has-icon: true; icon: @image-url("icons/m/outlined_cancel.svg"); clicked => { root.cmd-sheet-open = false; } }
+                    Btn { text: "Start"; primary: true; has-icon: true; icon: @image-url("icons/m/outlined_download_done.svg"); enabled: root.engine-ready; clicked => { root.cmd-start(); } }
+                }
+            }
+        }
+    }
+
     // =================== dialogs ===================
     Dialog {
         open: root.choice-open;
@@ -1819,5 +2128,15 @@ export component App inherits Window {
             TextBtn { text: "Later"; clicked => { root.update-popup = false; } }
             TextBtn { text: "Install"; clicked => { root.update-popup = false; root.install-update(); } }
         }
+    }
+
+    if root.toast != "": Rectangle {
+        x: 16px;
+        y: parent.height - 88px - self.height;
+        width: parent.width - 120px;
+        height: toast-text.preferred-height + 24px;
+        background: Theme.surface-hi;
+        border-radius: Theme.r;
+        toast-text := Text { x: 14px; width: parent.width - 28px; text: root.toast; color: Theme.text; font-size: 14px; wrap: word-wrap; vertical-alignment: center; height: parent.height; }
     }
 }

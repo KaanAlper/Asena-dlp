@@ -28,7 +28,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/component/CommonComponents.kt` (22 lines)
 - [~] `ui/component/DialogItems.kt` (216 lines) — radio items done, checkbox/switch items not
 - [~] `ui/component/Dialogs.kt` (331 lines) — SealDialog done
-- [ ] `ui/component/DownloadQueueItem.kt` (354 lines)
+- [~] `ui/component/DownloadQueueItem.kt` (354 lines) — CustomCommandTaskItem done (no harmonized green/tinted surface yet, indeterminate spinner is static arc)
 - [~] `ui/component/FormatItem.kt` (557 lines) — cards done (no long-press copy on suggested), preview header done
 - [ ] `ui/component/IconButtons.kt` (68 lines)
 - [ ] `ui/component/ModalBottomSheetM2.kt` (184 lines)
@@ -44,8 +44,8 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/component/VideoListItem.kt` (180 lines)
 - [ ] `ui/page/AppEntry.kt` (266 lines)
 - [ ] `ui/page/AppUpdater.kt` (113 lines)
-- [ ] `ui/page/command/TaskListPage.kt` (410 lines)
-- [ ] `ui/page/command/TaskLogPage.kt` (165 lines)
+- [~] `ui/page/command/TaskListPage.kt` (410 lines) — task list, status sorting, FAB + TaskCreatorDialogContent bottom sheet, TemplatePickerDialog, edit/new template flows done (no inline CommandTemplateDialog; edits via TemplateEditPage)
+- [~] `ui/page/command/TaskLogPage.kt` (165 lines) — full log view, Expand horizontal scroll toggle, Copy log / Copy report / Cancel / Restart chips done (text is not selectable, no auto-scroll to bottom)
 - [ ] `ui/page/download/DownloadPage.kt` (805 lines)
 - [ ] `ui/page/download/DownloadSettingsDialog.kt` (622 lines)
 - [ ] `ui/page/download/HomePageViewModel.kt` (145 lines)

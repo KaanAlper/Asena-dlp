@@ -272,6 +272,76 @@ impl Engine {
             _ => Err(last_error(&errors.lock().unwrap())),
         }
     }
+
+    /// Port of Seal's `DownloadUtil.executeCommandInBackground`: runs yt-dlp with `--config-locations`
+    /// and streams every stdout line plus parsed progress (`-1.0` when indeterminate, `0.0..=100.0` when known).
+    pub fn run_custom_command(
+        &self,
+        url: &str,
+        template: &str,
+        p: &Prefs,
+        task_id: i32,
+        ctl: &TaskCtl,
+        mut on_line: impl FnMut(f32, &str),
+    ) -> Result<String, String> {
+        let _ = std::fs::create_dir_all(&p.config_dir);
+        let _ = std::fs::create_dir_all(&p.temp_dir);
+        if !p.command_directory.is_empty() {
+            let _ = std::fs::create_dir_all(&p.command_directory);
+        }
+        let cfg = format!("{}/command_{task_id}.conf", p.config_dir);
+        std::fs::write(&cfg, template).map_err(|e| e.to_string())?;
+        let urls: Vec<String> = url
+            .split(|c| c == '\n' || c == ' ')
+            .filter(|s| !s.trim().is_empty())
+            .map(String::from)
+            .collect();
+        let args = build_custom_args(&urls, p, &cfg);
+        let mut cmd = self.command();
+        cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| format!("could not start the engine: {e}"))?;
+        let stdout = child.stdout.take().ok_or("no stdout")?;
+        let stderr = child.stderr.take().ok_or("no stderr")?;
+        *ctl.child.lock().unwrap() = Some(child);
+        if ctl.cancelled.load(Ordering::SeqCst) {
+            ctl.cancel();
+        }
+        let errors = Arc::new(Mutex::new(String::new()));
+        let sink = errors.clone();
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let mut s = sink.lock().unwrap();
+                s.push_str(&line);
+                s.push('\n');
+            }
+        });
+        let mut out = String::new();
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let progress = match parse_line(&line) {
+                Some(Ev::Progress { pct, .. }) => (pct * 100.0).clamp(0.0, 100.0),
+                _ => -1.0,
+            };
+            out.push_str(&line);
+            out.push('\n');
+            on_line(progress, &line);
+        }
+        let status = ctl.child.lock().unwrap().as_mut().map(|c| c.wait());
+        let _ = reader.join();
+        if ctl.cancelled.load(Ordering::SeqCst) {
+            return Err("Canceled".into());
+        }
+        let err_str = errors.lock().unwrap().trim().to_string();
+        match status {
+            Some(Ok(s)) if s.success() => {
+                if err_str.is_empty() {
+                    Ok(out)
+                } else {
+                    Ok(format!("{out}\n{err_str}"))
+                }
+            }
+            _ => Err(err_str),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

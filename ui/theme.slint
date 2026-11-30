@@ -138,3 +138,14 @@ export struct ShortcutItem {
     on: bool,
     info: string,
 }
+
+export struct CmdTaskItem {
+    id: int,
+    // 0 running, 1 error, 2 canceled, 3 finished (Seal TaskStatus order)
+    state: int,
+    // < 0 indeterminate, 0.0..=1.0 determinate
+    progress: float,
+    url: string,
+    template-name: string,
+    progress-text: string,
+}

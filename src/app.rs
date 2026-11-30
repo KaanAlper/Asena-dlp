@@ -5,7 +5,7 @@ use crate::queue::{self, Action, DState};
 use crate::settings::{self, template_has, template_toggle, Kind, Settings, Template, DEFS};
 use crate::history::{self, Entry, Filter, History};
 use crate::formats::Selection;
-use crate::{platform, text, theme, update, App, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
+use crate::{platform, text, theme, update, App, CmdTaskItem, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -100,6 +100,23 @@ enum Pending {
     Archive,
 }
 
+// custom command task states (matches Seal's TaskStatus enum order for sorting)
+const CMD_RUNNING: i32 = 0;
+const CMD_ERROR: i32 = 1;
+const CMD_CANCELED: i32 = 2;
+const CMD_FINISHED: i32 = 3;
+
+#[derive(Clone)]
+struct CmdTask {
+    id: i32,
+    template: Template,
+    url: String,
+    output: String,
+    current_line: String,
+    state: i32,
+    progress: f32,
+}
+
 #[derive(Clone, Default)]
 struct Meta {
     url: String,
@@ -135,6 +152,9 @@ struct Shared {
     ytdlp_version: Mutex<String>,
     ytdlp_status: Mutex<String>,
     app_status: Mutex<String>,
+    cmd_tasks: Mutex<HashMap<String, CmdTask>>,
+    cmd_ctls: Mutex<HashMap<i32, Arc<TaskCtl>>>,
+    cmd_next_id: AtomicI32,
 }
 
 impl Shared {
@@ -659,6 +679,16 @@ fn show_page(ui: &App, sh: &Shared) {
             ui.set_page(2);
         }
         "template-edit" => ui.set_page(3),
+        "tasks" => {
+            refresh_cmd_tasks(ui, sh);
+            let name = sh.settings.lock().unwrap().selected().map(|t| t.name.clone()).unwrap_or_default();
+            ui.set_template_name(name.into());
+            ui.set_page(7);
+        }
+        "task-log" => {
+            refresh_cmd_log(ui, sh);
+            ui.set_page(8);
+        }
         id => {
             ui.set_look_header(id == "look");
             if id == "look" {
@@ -754,6 +784,9 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         ytdlp_version: Mutex::new("…".into()),
         ytdlp_status: Mutex::new(String::new()),
         app_status: Mutex::new(String::new()),
+        cmd_tasks: Mutex::new(HashMap::new()),
+        cmd_ctls: Mutex::new(HashMap::new()),
+        cmd_next_id: AtomicI32::new(1),
     });
 
     platform::notifications_init();
@@ -761,6 +794,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     apply_theme(&ui, &settings);
     ui.set_tasks(model::<TaskItem>(vec![]));
     ui.set_templates(model::<TemplateItem>(vec![]));
+    ui.set_cmd_tasks(model::<CmdTaskItem>(vec![]));
 
     restore_backup(&ui, &sh);
     wire_theme(&ui, &sh);
@@ -769,6 +803,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     wire_tasks(&ui, &sh);
     wire_prefs(&ui, &sh);
     wire_templates(&ui, &sh);
+    wire_cmd_tasks(&ui, &sh);
     wire_playlist(&ui, &sh);
     wire_history(&ui, &sh);
     wire_formats(&ui, &sh);
@@ -1030,14 +1065,7 @@ fn wire_sheet(ui: &App, sh: &Sh) {
 
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_sheet_template_pick(move || {
-        let ui = weak.unwrap();
-        let (names, cur) = {
-            let st = s.settings.lock().unwrap();
-            (st.templates.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), st.selected().map(|t| t.name.clone()).unwrap_or_default())
-        };
-        let refs: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
-        *s.pending.lock().unwrap() = Pending::Sheet("template".into());
-        open_choice(&ui, "template", "Template selection", &refs, &cur);
+        open_template_picker(&weak.unwrap(), &s);
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_sheet_template_edit(move || {
@@ -3147,8 +3175,306 @@ fn leave_editor(ui: &App, sh: &Sh) {
         refresh_templates(ui, sh);
         return;
     }
+    let back_to_tasks = n.last().map(|s| s == "tasks").unwrap_or(false);
     drop(n);
     show_page(ui, sh);
+    if back_to_tasks {
+        ui.set_cmd_sheet_open(true);
+    }
+}
+
+// ---------------------------------------------------------------- running tasks (TaskListPage / TaskLogPage)
+
+fn cmd_make_key(url: &str, template_name: &str) -> String {
+    format!("{template_name}_{url}")
+}
+
+fn sorted_cmd_tasks(map: &HashMap<String, CmdTask>) -> Vec<CmdTask> {
+    let mut list: Vec<CmdTask> = map.values().cloned().collect();
+    // Seal: mutableTaskList.values.toList().sortedBy { it.state.toStatus() }
+    list.sort_by_key(|t| (t.state, t.id));
+    list
+}
+
+fn open_template_picker(ui: &App, sh: &Sh) {
+    let (opts, cur) = {
+        let st = sh.settings.lock().unwrap();
+        let cur = st.templates.iter().position(|t| t.id == st.selected_template).unwrap_or(0) as i32;
+        let opts: Vec<crate::ChoiceOption> = st
+            .templates
+            .iter()
+            .map(|t| crate::ChoiceOption {
+                title: t.name.clone().into(),
+                desc: t.template.replace('\n', " ").into(),
+            })
+            .collect();
+        (opts, cur)
+    };
+    *sh.pending.lock().unwrap() = Pending::Sheet("template".into());
+    ui.set_choice_title("Template selection".into());
+    ui.set_choice_instant(true);
+    ui.set_choice_body("".into());
+    match load_icon("outlined_code") {
+        Some(img) => {
+            ui.set_choice_icon(img);
+            ui.set_choice_has_icon(true);
+        }
+        None => ui.set_choice_has_icon(false),
+    }
+    ui.set_choice_options(model(opts));
+    ui.set_choice_index(cur);
+    ui.set_choice_open(true);
+}
+
+fn refresh_cmd_tasks(ui: &App, sh: &Shared) {
+    let list = {
+        let map = sh.cmd_tasks.lock().unwrap();
+        sorted_cmd_tasks(&map)
+    };
+    let rows: Vec<CmdTaskItem> = list
+        .iter()
+        .map(|t| CmdTaskItem {
+            id: t.id,
+            state: t.state,
+            progress: t.progress,
+            url: t.url.clone().into(),
+            template_name: t.template.name.clone().into(),
+            progress_text: t.current_line.clone().into(),
+        })
+        .collect();
+    ui.set_cmd_tasks(model(rows));
+    refresh_cmd_log(ui, sh);
+}
+
+fn refresh_cmd_log(ui: &App, sh: &Shared) {
+    let id = ui.get_cmd_log_id();
+    if id < 0 {
+        return;
+    }
+    let found = sh.cmd_tasks.lock().unwrap().values().find(|t| t.id == id).cloned();
+    if let Some(t) = found {
+        ui.set_cmd_log_state(t.state);
+        ui.set_cmd_log_text(t.output.into());
+    }
+}
+
+fn find_cmd_task(sh: &Shared, id: i32) -> Option<CmdTask> {
+    sh.cmd_tasks.lock().unwrap().values().find(|t| t.id == id).cloned()
+}
+
+fn start_cmd_task(ui: &App, sh: &Sh, url: String, template: Template) {
+    let key = cmd_make_key(&url, &template.name);
+    let id = {
+        let mut map = sh.cmd_tasks.lock().unwrap();
+        let id = map
+            .get(&key)
+            .map(|t| t.id)
+            .unwrap_or_else(|| sh.cmd_next_id.fetch_add(1, Ordering::Relaxed));
+        map.insert(
+            key.clone(),
+            CmdTask {
+                id,
+                template: template.clone(),
+                url: url.clone(),
+                output: String::new(),
+                current_line: String::new(),
+                state: CMD_RUNNING,
+                progress: 0.0,
+            },
+        );
+        id
+    };
+    if let Some(prev) = sh.cmd_ctls.lock().unwrap().remove(&id) {
+        prev.cancel();
+    }
+    let ctl = Arc::new(TaskCtl::default());
+    sh.cmd_ctls.lock().unwrap().insert(id, ctl.clone());
+    toast(ui, "Start executing command");
+    refresh_cmd_tasks(ui, sh);
+
+    let prefs = Prefs::from_settings(&sh.settings.lock().unwrap(), &sh.data);
+    let weak = ui.as_weak();
+    let s = sh.clone();
+    let notif_id = 100_000 + id;
+    std::thread::spawn(move || {
+        let res = s.engine.run_custom_command(&url, &template.template, &prefs, id, &ctl, |prog, line| {
+            let frac = if prog < 0.0 { -1.0 } else { (prog / 100.0).clamp(0.0, 1.0) };
+            platform::notify_progress(notif_id, &template.name, prog.round() as i32, line);
+            {
+                let mut map = s.cmd_tasks.lock().unwrap();
+                if let Some(t) = map.get_mut(&key) {
+                    if t.id == id {
+                        t.output.push_str(line);
+                        t.output.push('\n');
+                        t.current_line = line.to_string();
+                        t.state = CMD_RUNNING;
+                        t.progress = frac;
+                    }
+                }
+            }
+            let s2 = s.clone();
+            ui_do(&weak, move |ui| refresh_cmd_tasks(ui, &s2));
+        });
+        s.cmd_ctls.lock().unwrap().remove(&id);
+        match res {
+            Ok(full) => {
+                platform::notify_finish(notif_id, &key, "Finished", "");
+                let mut map = s.cmd_tasks.lock().unwrap();
+                if let Some(t) = map.get_mut(&key) {
+                    if t.id == id && t.state != CMD_CANCELED {
+                        t.state = CMD_FINISHED;
+                        if !full.is_empty() {
+                            t.output = full;
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                if ctl.cancelled.load(Ordering::SeqCst) {
+                    // onCancel already marked CANCELED
+                } else if err.is_empty() {
+                    platform::notify_finish(notif_id, &key, "Finished", "");
+                    let mut map = s.cmd_tasks.lock().unwrap();
+                    if let Some(t) = map.get_mut(&key) {
+                        if t.id == id {
+                            t.state = CMD_FINISHED;
+                        }
+                    }
+                } else {
+                    platform::notify_error(notif_id, "", "Error", &err);
+                    let mut map = s.cmd_tasks.lock().unwrap();
+                    if let Some(t) = map.get_mut(&key) {
+                        if t.id == id {
+                            t.state = CMD_ERROR;
+                            t.current_line = err.clone();
+                            t.output.push('\n');
+                            t.output.push_str(&err);
+                        }
+                    }
+                }
+            }
+        }
+        let s2 = s.clone();
+        ui_do(&weak, move |ui| refresh_cmd_tasks(ui, &s2));
+    });
+}
+
+fn wire_cmd_tasks(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cmd_new_open(move || {
+        let ui = weak.unwrap();
+        let name = s.settings.lock().unwrap().selected().map(|t| t.name.clone()).unwrap_or_default();
+        ui.set_template_name(name.into());
+        // Seal: url = matchUrlFromString(clipboardManager.getText()?.text.toString(), true)
+        let prefill = platform::paste_text()
+            .and_then(|clip| text::find_urls(&clip, true).into_iter().next())
+            .unwrap_or_default();
+        ui.set_cmd_url(prefill.into());
+        ui.set_cmd_sheet_open(true);
+    });
+
+    let weak = ui.as_weak();
+    ui.on_cmd_paste(move || {
+        let ui = weak.unwrap();
+        if let Some(clip) = platform::paste_text() {
+            ui.set_cmd_url(clip.into());
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cmd_start(move || {
+        let ui = weak.unwrap();
+        let url = ui.get_cmd_url().to_string();
+        let tpl = s.settings.lock().unwrap().selected().cloned();
+        ui.set_cmd_sheet_open(false);
+        if let Some(tpl) = tpl {
+            start_cmd_task(&ui, &s, url, tpl);
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cmd_template_pick(move || {
+        open_template_picker(&weak.unwrap(), &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cmd_template_edit(move || {
+        let ui = weak.unwrap();
+        let id = s.settings.lock().unwrap().selected().map(|t| t.id);
+        if let Some(id) = id {
+            ui.set_cmd_sheet_open(false);
+            open_editor(&ui, &s, id);
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cmd_template_new(move || {
+        let ui = weak.unwrap();
+        let id = {
+            let mut st = s.settings.lock().unwrap();
+            let id = st.next_template_id.max(1);
+            st.next_template_id = id + 1;
+            st.templates.push(Template { id, name: "New template".into(), template: String::new() });
+            // Seal: confirmationCallback = { TEMPLATE_ID.updateInt(it) }
+            st.selected_template = id;
+            id
+        };
+        s.save();
+        ui.set_cmd_sheet_open(false);
+        open_editor(&ui, &s, id);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cmd_show_log(move |id| {
+        let ui = weak.unwrap();
+        if let Some(t) = find_cmd_task(&s, id) {
+            ui.set_cmd_log_id(t.id);
+            ui.set_cmd_log_state(t.state);
+            ui.set_cmd_log_text(t.output.into());
+            ui.set_cmd_log_expand(false);
+            push_page(&ui, &s, "task-log");
+        }
+    });
+
+    let s = sh.clone();
+    ui.on_cmd_copy_log(move |id| {
+        if let Some(t) = find_cmd_task(&s, id) {
+            platform::copy_text(&t.output);
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cmd_copy_error(move |id| {
+        let ui = weak.unwrap();
+        if let Some(t) = find_cmd_task(&s, id) {
+            platform::copy_text(&t.current_line);
+            toast(&ui, "Error report copied to clipboard");
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cmd_cancel(move |id| {
+        let ui = weak.unwrap();
+        if let Some(ctl) = s.cmd_ctls.lock().unwrap().get(&id).cloned() {
+            ctl.cancel();
+        }
+        platform::notify_cancel(100_000 + id);
+        {
+            let mut map = s.cmd_tasks.lock().unwrap();
+            if let Some(t) = map.values_mut().find(|t| t.id == id) {
+                t.state = CMD_CANCELED;
+            }
+        }
+        refresh_cmd_tasks(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cmd_restart(move |id| {
+        let ui = weak.unwrap();
+        if let Some(t) = find_cmd_task(&s, id) {
+            start_cmd_task(&ui, &s, t.url, t.template);
+        }
+    });
 }
 
 // ---------------------------------------------------------------- app updates
@@ -3281,4 +3607,34 @@ fn bootstrap(weak: Weak<App>, sh: Sh) {
         check_app_update(weak, sh, true);
     }
     let _ = engine::PROGRESS_TAG;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_command_task_key_and_sort_order_match_seal() {
+        assert_eq!(cmd_make_key("https://example.com/v", "Best"), "Best_https://example.com/v");
+        let tpl = Template { id: 1, name: "Default".into(), template: "-x".into() };
+        let mut map = HashMap::new();
+        for (id, state) in [(1, CMD_FINISHED), (2, CMD_CANCELED), (3, CMD_ERROR), (4, CMD_RUNNING)] {
+            let key = format!("k{id}");
+            map.insert(
+                key,
+                CmdTask {
+                    id,
+                    template: tpl.clone(),
+                    url: format!("https://example.com/{id}"),
+                    output: String::new(),
+                    current_line: String::new(),
+                    state,
+                    progress: 0.0,
+                },
+            );
+        }
+        let sorted = sorted_cmd_tasks(&map);
+        let states: Vec<i32> = sorted.iter().map(|t| t.state).collect();
+        assert_eq!(states, vec![CMD_RUNNING, CMD_ERROR, CMD_CANCELED, CMD_FINISHED]);
+    }
 }
