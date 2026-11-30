@@ -1003,6 +1003,51 @@ fn wire_navigation(ui: &App, sh: &Sh) {
     });
     ui.on_docs(|| platform::open_url("https://github.com/yt-dlp/yt-dlp#usage-and-options"));
     let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_subdir_save(move || {
+        let ui = weak.unwrap();
+        {
+            let mut st = s.settings.lock().unwrap();
+            st.set("sub-directory", if ui.get_subdir_website() { "1" } else { "0" });
+            st.set("subdirectory_playlist_title", if ui.get_subdir_playlist() { "1" } else { "0" });
+        }
+        s.save();
+        ui.set_subdir_open(false);
+        refresh_prefs(&ui, &s);
+    });
+    let weak = ui.as_weak();
+    ui.on_sb_chip(move |cat| {
+        let ui = weak.unwrap();
+        let cat = cat.to_string();
+        let next = if cat == "default" || cat == "all" {
+            cat
+        } else {
+            let cur = ui.get_sb_value().to_string();
+            let cleaned: Vec<&str> = cur
+                .split(',')
+                .map(|x| x.trim())
+                .filter(|x| !x.is_empty() && *x != "all" && *x != "default")
+                .collect();
+            if cleaned.iter().any(|x| *x == cat) {
+                cleaned.join(",")
+            } else if cleaned.is_empty() {
+                cat
+            } else {
+                format!("{},{cat}", cleaned.join(","))
+            }
+        };
+        ui.set_sb_value(next.into());
+    });
+    ui.on_sb_docs(|| platform::open_url("https://github.com/yt-dlp/yt-dlp#sponsorblock-options"));
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_sb_save(move || {
+        let ui = weak.unwrap();
+        let v = ui.get_sb_value().trim().to_string();
+        s.settings.lock().unwrap().set("sponsorblock_categories", v);
+        s.save();
+        ui.set_sb_open(false);
+        refresh_prefs(&ui, &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_toggle_view(move || {
         let ui = weak.unwrap();
         let next = s.settings.lock().unwrap().toggle("grid_view");
@@ -3113,6 +3158,19 @@ fn wire_prefs(ui: &App, sh: &Sh) {
             return;
         }
         match (page.as_str(), key.as_str()) {
+            ("directory", "subdirectory") => {
+                let st = s.settings.lock().unwrap();
+                ui.set_subdir_website(st.on("sub-directory"));
+                ui.set_subdir_playlist(st.on("subdirectory_playlist_title"));
+                ui.set_subdir_open(true);
+                return;
+            }
+            ("general", "sponsorblock") => {
+                let cur = s.settings.lock().unwrap().get("sponsorblock_categories");
+                ui.set_sb_value(cur.into());
+                ui.set_sb_open(true);
+                return;
+            }
             ("network", "cookies") | ("trouble", "cookies") => return push_page(&ui, &s, "cookies"),
             ("trouble", "issue_asena") => return platform::open_url(&format!("{REPO_URL}/issues")),
             ("trouble", "issue_ytdlp") => return platform::open_url("https://github.com/yt-dlp/yt-dlp/issues/3766"),

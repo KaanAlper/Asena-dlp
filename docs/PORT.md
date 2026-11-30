@@ -74,13 +74,13 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/settings/command/CommandTemplateDialog.kt` (225 lines)
 - [~] `ui/page/settings/command/TemplateEditPage.kt` (222 lines) — name, monospace template, docs link, categorized shortcut toggles with info dialogs done (custom user shortcuts editor not)
 - [~] `ui/page/settings/command/TemplateListPage.kt` (421 lines) — Use custom command switch container, template list, HelpDialog, Export/Import clipboard JSON, New template done (multi-select batch bar not)
-- [ ] `ui/page/settings/directory/DirectoryPreferenceDialog.kt` (101 lines)
+- [x] `ui/page/settings/directory/DirectoryPreferenceDialog.kt` (101 lines)
 - [~] `ui/page/settings/directory/DownloadDirectoryPreferences.kt` (615 lines) — SD card and output template dialog missing
 - [x] `ui/page/settings/format/DownloadFormatPreferences.kt` (422 lines)
 - [~] `ui/page/settings/format/FormatSettingDialogs.kt` (982 lines)
 - [x] `ui/page/settings/format/SubtitlePreference.kt` (253 lines)
-- [ ] `ui/page/settings/general/AdvancedSettingDialogs.kt` (102 lines)
-- [~] `ui/page/settings/general/GeneralDownloadPreferences.kt` (543 lines) — sponsorblock categories dialog and archive editor are simpler
+- [x] `ui/page/settings/general/AdvancedSettingDialogs.kt` (102 lines)
+- [~] `ui/page/settings/general/GeneralDownloadPreferences.kt` (543 lines) — archive editor is simpler
 - [~] `ui/page/settings/general/YtdlpUpdateDialog.kt` (212 lines) — interval dropdown cycles on tap
 - [x] `ui/page/settings/interaction/InteractionPreferencePage.kt` (78 lines)
 - [x] `ui/page/settings/interaction/InterfaceCustomizationDialogs.kt` (56 lines)

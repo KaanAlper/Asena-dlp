@@ -788,6 +788,15 @@ export component App inherits Window {
     callback cmd-restart(int);
 
     // ----- dialogs -----
+    in-out property <bool> subdir-open: false;
+    in-out property <bool> subdir-website: false;
+    in-out property <bool> subdir-playlist: false;
+    callback subdir-save();
+    in-out property <bool> sb-open: false;
+    in-out property <string> sb-value;
+    callback sb-chip(string);
+    callback sb-docs();
+    callback sb-save();
     in property <bool> choice-open: false;
     in property <string> choice-title;
     in property <string> choice-body;
@@ -3049,6 +3058,90 @@ export component App inherits Window {
             spacing: 8px;
             TextBtn { text: "Learn more"; clicked => { root.tpl-help-open = false; root.docs(); } }
             TextBtn { text: "Got it"; clicked => { root.tpl-help-open = false; } }
+        }
+    }
+
+    // DirectoryPreferenceDialog (DirectoryPreferenceDialog.kt)
+    Dialog {
+        open: root.subdir-open;
+        title: "Save to subdirectory";
+        icon: @image-url("icons/m/outlined_snippet_folder.svg");
+        has-icon: true;
+        dismissed => { root.subdir-open = false; }
+        Text { text: "Save files in folders named as respective fields"; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        Rectangle { height: 1px; background: Theme.border; }
+        Rectangle {
+            height: 44px;
+            background: sw1.pressed ? Theme.surface-hi : transparent;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout { alignment: center; Checkbox { on: root.subdir-website; } }
+                Text { text: "Website"; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+            }
+            sw1 := TouchArea { clicked => { root.subdir-website = !root.subdir-website; } }
+        }
+        Rectangle {
+            height: 44px;
+            background: sw2.pressed ? Theme.surface-hi : transparent;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout { alignment: center; Checkbox { on: root.subdir-playlist; } }
+                Text { text: "Playlist title"; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+            }
+            sw2 := TouchArea { clicked => { root.subdir-playlist = !root.subdir-playlist; } }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        Text {
+            text: "Your downloads will be saved as:\n.../" + (root.subdir-website ? "website/" : "") + (root.subdir-playlist ? "playlist_title/" : "") + "file_name";
+            color: Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            TextBtn { text: "Cancel"; clicked => { root.subdir-open = false; } }
+            TextBtn { text: "Confirm"; clicked => { root.subdir-save(); } }
+        }
+    }
+
+    // SponsorBlockDialog (AdvancedSettingDialogs.kt)
+    Dialog {
+        open: root.sb-open;
+        title: "SponsorBlock";
+        icon: @image-url("icons/m/outlined_money_off.svg");
+        has-icon: true;
+        dismissed => { root.sb-open = false; }
+        Text { text: "Specify the SponsorBlock categories to remove or mark in the video file"; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        Field { text <=> root.sb-value; placeholder: "SponsorBlock categories"; accepted => { root.sb-save(); } }
+        Flickable {
+            height: 36px;
+            content-width: sb-chips.preferred-width;
+            sb-chips := HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for cat in ["default", "all", "sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic"]: Rectangle {
+                    height: 32px;
+                    width: sbt.preferred-width + 24px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.outline;
+                    background: sbta.pressed ? Theme.surface-hi : transparent;
+                    sbt := Text { text: cat; color: Theme.text; font-size: 13px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+                    sbta := TouchArea { clicked => { root.sb-chip(cat); } }
+                }
+            }
+        }
+        TouchArea {
+            height: 32px;
+            clicked => { root.sb-docs(); }
+            Text { text: "Yt-dlp usage references"; color: Theme.accent; font-size: 13px; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            TextBtn { text: "Cancel"; clicked => { root.sb-open = false; } }
+            TextBtn { text: "Confirm"; clicked => { root.sb-save(); } }
         }
     }
 
