@@ -59,6 +59,7 @@ fn page_title(id: &str) -> &'static str {
         "interaction" => "Interface & interaction",
         "look" => "Look & feel",
         "about" => "About",
+        "subdirectory" => "Save to subdirectory",
         "trouble" => "Troubleshooting",
         _ => "Settings",
     }
@@ -69,6 +70,9 @@ enum Pending {
     None,
     Pref(String, String),
     Sheet(String),
+    Choice(String, &'static [&'static str]),
+    Text(String),
+    Archive,
 }
 
 #[derive(Clone, Default)]
@@ -156,8 +160,14 @@ fn pref_icon(page: &str, key: &str) -> Option<&'static str> {
     }
     Some(match key {
         "ytdlp_update" | "auto_update" | "check_update" => "outlined_update",
-        "configure" => "outlined_settings",
+        "configure" => "outlined_done_all",
+        "notification" => "outlined_notifications_active",
+        "debug" => "outlined_print",
+        "private_mode" => "outlined_history_toggle_off",
+        "cellular" => "outlined_signal_cellular_4_bar",
+        "subdirectory" => "outlined_tab_unselected",
         "thumbnail" => "outlined_image",
+        "package" => "outlined_info",
         "disable_preview" => "outlined_visibility_off",
         "playlist" => "outlined_playlist_add_check",
         "download_archive" => "outlined_archive",
@@ -227,6 +237,11 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
         let item = match d.kind {
             Kind::Header => pref(d.key, 0, d.title, "", false, ""),
             Kind::Switch => pref(d.key, 1, d.title, d.desc, st.on(d.key), ""),
+            Kind::SwitchDialog => {
+                let on = if d.key == "dark_theme" { st.get("dark_theme") != "Off" } else { st.on(d.key) };
+                let desc = if d.key == "audio_convert" { st.get("audio_convert_format") } else { d.desc.to_string() };
+                pref(d.key, 8, d.title, &desc, on, "")
+            }
             Kind::Text => {
                 let value = match d.key {
                     "video_dir" => st.dir("video"),
@@ -239,22 +254,24 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
             Kind::Choice(_) => pref(d.key, 3, d.title, d.desc, false, &st.get(d.key)),
             Kind::Nav => pref(d.key, 4, d.title, d.desc, false, ""),
             Kind::Action => {
-                let value = match d.key {
+                // Seal shows the yt-dlp version as the description of the update item.
+                let desc = match d.key {
                     "ytdlp_update" => {
                         let s = sh.ytdlp_status.lock().unwrap().clone();
                         if s.is_empty() { sh.ytdlp_version.lock().unwrap().clone() } else { s }
                     }
                     "check_update" => sh.app_status.lock().unwrap().clone(),
-                    _ => String::new(),
+                    _ => d.desc.to_string(),
                 };
-                pref(d.key, 5, d.title, d.desc, false, &value)
+                pref(d.key, 5, d.title, &desc, false, "")
             }
             Kind::Note => pref(d.key, 6, d.title, d.desc, false, ""),
         };
         out.push(pref_on(page, item));
-        if page == "about" && d.key == "h_about" {
-            out.push(pref_on(page, pref("version", 5, "Version", "", false, APP_VERSION)));
-        }
+    }
+    if page == "about" {
+        out.push(pref_on(page, pref("version", 5, "Version", APP_VERSION, false, "")));
+        out.push(pref("package", 6, "Package name", "dev.asena.dlp", false, ""));
     }
     out
 }
@@ -799,6 +816,7 @@ fn wire_prefs(ui: &App, sh: &Sh) {
             Kind::Text => {
                 *s.pending.lock().unwrap() = Pending::Pref(page.clone(), key.clone());
                 ui.set_text_title(d.title.into());
+                ui.set_text_multiline(false);
                 ui.set_text_hint(text_hint(&key).into());
                 let cur = match key.as_str() {
                     "video_dir" | "audio_dir" | "custom_dir" => s.settings.lock().unwrap().get(&key),
@@ -807,10 +825,26 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                 ui.set_text_value(cur.into());
                 ui.set_text_open(true);
             }
+            Kind::SwitchDialog => switch_dialog(&ui, &s, &key),
             Kind::Nav => push_page(&ui, &s, &key),
             Kind::Action => run_action(&ui, &s, &key),
             _ => {}
         }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_pref_toggled(move |key| {
+        let ui = weak.unwrap();
+        let key = key.to_string();
+        if key == "dark_theme" {
+            let off = s.settings.lock().unwrap().get("dark_theme") == "Off";
+            s.settings.lock().unwrap().set("dark_theme", if off { "On" } else { "Off" });
+            ui.global::<Theme>().set_dark(off);
+        } else {
+            s.settings.lock().unwrap().toggle(&key);
+        }
+        s.save();
+        refresh_prefs(&ui, &s);
     });
 
     let (weak, s) = (ui.as_weak(), sh.clone());
@@ -850,7 +884,17 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                     }
                 }
             }
-            Pending::None => {}
+            Pending::Choice(key, opts) => {
+                if let Some(v) = opts.get(i as usize) {
+                    if key == "dark_theme" {
+                        ui.global::<Theme>().set_dark(*v != "Off");
+                    }
+                    s.settings.lock().unwrap().set(&key, *v);
+                    s.save();
+                    refresh_prefs(&ui, &s);
+                }
+            }
+            Pending::Text(_) | Pending::Archive | Pending::None => {}
         }
     });
     let weak = ui.as_weak();
@@ -860,14 +904,57 @@ fn wire_prefs(ui: &App, sh: &Sh) {
     ui.on_text_accepted(move |v| {
         let ui = weak.unwrap();
         ui.set_text_open(false);
-        if let Pending::Pref(_, key) = std::mem::replace(&mut *s.pending.lock().unwrap(), Pending::None) {
-            s.settings.lock().unwrap().set(&key, v.trim().to_string());
-            s.save();
-            refresh_prefs(&ui, &s);
+        match std::mem::replace(&mut *s.pending.lock().unwrap(), Pending::None) {
+            Pending::Pref(_, key) | Pending::Text(key) => {
+                s.settings.lock().unwrap().set(&key, v.trim().to_string());
+                s.save();
+                refresh_prefs(&ui, &s);
+            }
+            Pending::Archive => {
+                let _ = std::fs::write(s.data.join("archive.txt"), v.as_str());
+            }
+            _ => {}
         }
     });
     let weak = ui.as_weak();
     ui.on_text_dismissed(move || weak.unwrap().set_text_open(false));
+}
+
+fn text_dialog(ui: &App, sh: &Sh, key: &str, title: &str) {
+    *sh.pending.lock().unwrap() = Pending::Text(key.to_string());
+    ui.set_text_title(title.into());
+    ui.set_text_multiline(false);
+    ui.set_text_hint(text_hint(key).into());
+    ui.set_text_value(sh.settings.lock().unwrap().get(key).into());
+    ui.set_text_open(true);
+}
+
+/// A tap on the body of a switch-with-divider row opens its dialog, as in Seal.
+fn switch_dialog(ui: &App, sh: &Sh, key: &str) {
+    let choice = |k: &str, title: &str, opts: &'static [&'static str]| {
+        *sh.pending.lock().unwrap() = Pending::Choice(k.to_string(), opts);
+        let cur = sh.settings.lock().unwrap().get(k);
+        open_choice(ui, title, opts, &cur);
+    };
+    match key {
+        "download_archive" => {
+            let path = sh.data.join("archive.txt");
+            *sh.pending.lock().unwrap() = Pending::Archive;
+            ui.set_text_title("Edit file".into());
+            ui.set_text_hint("".into());
+            ui.set_text_multiline(true);
+            ui.set_text_value(std::fs::read_to_string(path).unwrap_or_default().into());
+            ui.set_text_open(true);
+        }
+        "sponsorblock" => text_dialog(ui, sh, "sponsorblock_categories", "SponsorBlock categories"),
+        "format_sorting" => text_dialog(ui, sh, "sorting_fields", "Format sorting"),
+        "rate_limit" => text_dialog(ui, sh, "max_rate", "Maximum rate"),
+        "proxy" => text_dialog(ui, sh, "proxy_url", "Proxy"),
+        "audio_convert" => choice("audio_convert_format", "Convert audio format", settings::AUDIO_CONVERT),
+        "dark_theme" => choice("dark_theme", "Dark theme", settings::DARK_THEME),
+        "auto_update" => choice("update_channel", "Update channel", settings::UPDATE_CHANNEL),
+        _ => {}
+    }
 }
 
 fn text_hint(key: &str) -> &'static str {

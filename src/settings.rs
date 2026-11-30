@@ -14,6 +14,8 @@ pub enum Kind {
     Text,
     /// One of a fixed list.
     Choice(&'static [&'static str]),
+    /// Seal's PreferenceSwitchWithDivider: a switch, and a tap on the rest of the row opens a dialog.
+    SwitchDialog,
     /// Opens another page (the key names it).
     Nav,
     /// Runs something (the key names it).
@@ -44,40 +46,43 @@ pub const SUB_CONVERT: &[&str] = &["Not specified (default)", "ASS", "SRT", "VTT
 pub const CONCURRENT: &[&str] = &["1", "2", "4", "8", "16", "32"];
 pub const DOWNLOAD_TYPE: &[&str] = &["Use previous selection", "Audio", "Video", "Command"];
 pub const DARK_THEME: &[&str] = &["Follow system", "On", "Off"];
+pub const UPDATE_CHANNEL: &[&str] = &["Stable", "Pre-release"];
 
-/// Keys are Seal's own (PreferenceUtil.kt); defaults are its defaults.
+/// Keys are Seal's own (PreferenceUtil.kt); titles, descriptions, order and defaults follow its pages.
 pub const DEFS: &[Def] = &[
-    // ---- general ----
-    d("general", "h_general", "General", "", Kind::Header, ""),
-    d("general", "ytdlp_update", "Update yt-dlp", "Click to install the latest yt-dlp version", Kind::Action, ""),
+    // ---- General (GeneralDownloadPreferences.kt) ----
+    d("general", "ytdlp_update", "Update yt-dlp", "", Kind::Action, ""),
+    d("general", "notification", "Download notification", "Notify of downloaded files and progress", Kind::Switch, "1"),
     d("general", "configure", "Configure before download", "Configure preferences before downloading", Kind::Switch, "1"),
     d("general", "thumbnail", "Save thumbnail", "Save video thumbnail as a file", Kind::Switch, "0"),
+    d("general", "debug", "Detailed output", "Print detailed messages when downloading", Kind::Switch, "0"),
     d("general", "h_privacy", "Privacy", "", Kind::Header, ""),
+    d("general", "private_mode", "Incognito", "Disable download history", Kind::Switch, "0"),
     d("general", "disable_preview", "Disable preview", "No display of thumbnails during download", Kind::Switch, "0"),
     d("general", "h_advanced", "Advanced", "", Kind::Header, ""),
     d("general", "playlist", "Download playlist", "Download multiple videos from a playlist", Kind::Switch, "0"),
-    d("general", "download_archive", "Download archive", "Record downloaded video IDs in an archive to avoid duplicate downloads", Kind::Switch, "0"),
-    d("general", "clear_archive", "Edit download archive", "Clear the record of downloaded video IDs", Kind::Action, ""),
-    d("general", "sponsorblock", "SponsorBlock", "Remove or mark segments in videos with SponsorBlock API", Kind::Switch, "0"),
-    d("general", "sponsorblock_categories", "SponsorBlock categories", "", Kind::Text, "default"),
-    // ---- directory ----
+    d("general", "download_archive", "Download archive", "Record downloaded video IDs in an archive to avoid duplicate downloads", Kind::SwitchDialog, "0"),
+    d("general", "sponsorblock", "SponsorBlock", "Remove or mark segments in videos with SponsorBlock API", Kind::SwitchDialog, "0"),
+    // ---- Download directory (DownloadDirectoryPreferences.kt) ----
     d("directory", "h_general", "General", "", Kind::Header, ""),
-    d("directory", "video_dir", "Video folder", "Tap to set up directory", Kind::Text, ""),
-    d("directory", "audio_dir", "Audio folder", "Tap to set up directory", Kind::Text, ""),
-    d("directory", "custom_dir", "Custom command directory", "Specify the output directory when using custom commands", Kind::Text, ""),
-    d("directory", "sub-directory", "Save to subdirectory", "Save files in folders named as extractor", Kind::Switch, "0"),
-    d("directory", "subdirectory_playlist_title", "Playlist title subdirectory", "Save playlist items in a folder named as the playlist", Kind::Switch, "0"),
+    d("directory", "video_dir", "Video folder", "", Kind::Text, ""),
+    d("directory", "audio_dir", "Audio folder", "", Kind::Text, ""),
+    d("directory", "custom_dir", "Custom command directory", "", Kind::Text, ""),
+    d("directory", "subdirectory", "Save to subdirectory", "Save files in folders named as respective fields", Kind::Nav, ""),
     d("directory", "h_privacy", "Privacy", "", Kind::Header, ""),
     d("directory", "private_directory", "Private directory", "Store downloads in a hidden directory", Kind::Switch, "0"),
     d("directory", "h_advanced", "Advanced", "", Kind::Header, ""),
     d("directory", "output_template", "Output template", "Specify the template for output file names", Kind::Text, "%(title).200B [%(id)s].%(ext)s"),
     d("directory", "restrict_filenames", "Restrict filenames", "Limit filenames to specific characters to ensure compatibility", Kind::Switch, "0"),
     d("directory", "clear_temp", "Clear temporary files", "Delete all temporary files from the temporary directory", Kind::Action, ""),
-    // ---- format ----
+    // ---- subdirectory dialog ----
+    d("subdirectory", "h_sub", "Save to subdirectory", "", Kind::Header, ""),
+    d("subdirectory", "sub-directory", "Extractor", "Save files in a folder named as the site", Kind::Switch, "0"),
+    d("subdirectory", "subdirectory_playlist_title", "Playlist title", "Save playlist items in a folder named as the playlist", Kind::Switch, "0"),
+    // ---- Format (DownloadFormatPreferences.kt) ----
     d("format", "h_audio", "Audio", "", Kind::Header, ""),
     d("format", "extract_audio", "Save as audio", "Download and save audio, instead of video", Kind::Switch, "0"),
-    d("format", "audio_convert", "Convert audio format", "", Kind::Switch, "0"),
-    d("format", "audio_convert_format", "Audio format", "", Kind::Choice(AUDIO_CONVERT), "MP3"),
+    d("format", "audio_convert", "Convert audio format", "", Kind::SwitchDialog, "0"),
     d("format", "embed_metadata", "Embed metadata", "Embed metadata and video thumbnail into the audio file", Kind::Switch, "1"),
     d("format", "crop_artwork", "Crop artwork", "Crop embedded image into square", Kind::Switch, "0"),
     d("format", "h_video", "Video", "", Kind::Header, ""),
@@ -87,11 +92,10 @@ pub const DEFS: &[Def] = &[
     d("format", "merge_to_mkv", "Remux video container", "Remux videos into MKV container for better compatibility", Kind::Switch, "0"),
     d("format", "h_advanced", "Advanced", "", Kind::Header, ""),
     d("format", "subtitle_page", "Subtitle", "Languages, embed subtitles, auto captions", Kind::Nav, ""),
-    d("format", "format_sorting", "Format sorting", "Sorting formats with the -S option of yt-dlp", Kind::Switch, "0"),
-    d("format", "sorting_fields", "Sorting fields", "", Kind::Text, ""),
+    d("format", "format_sorting", "Format sorting", "Sorting formats with the -S option of yt-dlp", Kind::SwitchDialog, "0"),
     d("format", "format_selection", "Format selection", "Select the format to download before starting the download", Kind::Switch, "1"),
     d("format", "multi_audio_stream", "Merge multiple audio stream", "Allow multiple audio streams to be merged into a single file", Kind::Switch, "0"),
-    // ---- subtitle ----
+    // ---- Subtitle (SubtitlePreference.kt) ----
     d("subtitle", "h_subtitle", "Subtitle", "", Kind::Header, ""),
     d("subtitle", "subtitle", "Download subtitles", "", Kind::Switch, "0"),
     d("subtitle", "embed_subtitle", "Embed subtitles", "", Kind::Switch, "0"),
@@ -100,36 +104,42 @@ pub const DEFS: &[Def] = &[
     d("subtitle", "auto_subtitle", "Automatic captions", "", Kind::Switch, "0"),
     d("subtitle", "translated_subs", "Auto-translated captions", "", Kind::Switch, "0"),
     d("subtitle", "convert_subtitle", "Convert subtitles", "", Kind::Choice(SUB_CONVERT), "Not specified (default)"),
-    // ---- network ----
+    // ---- Network (NetworkPreferences.kt) ----
     d("network", "h_general", "General", "", Kind::Header, ""),
-    d("network", "rate_limit", "Rate limit", "Limit the maximum download speed", Kind::Switch, "0"),
-    d("network", "max_rate", "Maximum rate", "", Kind::Text, "1000"),
+    d("network", "rate_limit", "Rate limit", "Limit the maximum download speed", Kind::SwitchDialog, "0"),
+    d("network", "cellular", "Download using cellular", "Allow downloading media when connected to metered networks", Kind::Switch, "0"),
     d("network", "h_advanced", "Advanced", "", Kind::Header, ""),
-    d("network", "proxy", "Proxy", "Use proxy for internet connections", Kind::Switch, "0"),
-    d("network", "proxy_url", "Proxy URL", "", Kind::Text, ""),
+    d("network", "proxy", "Proxy", "Use proxy for internet connections", Kind::SwitchDialog, "0"),
     d("network", "concurrent", "Multi-threaded download", "Download more parts of M3U8/MPD videos in parallel", Kind::Choice(CONCURRENT), "8"),
     d("network", "force_ipv4", "Force IPv4", "Make all connections via IPv4", Kind::Switch, "0"),
-    d("network", "cookies", "Cookies", "Use Netscape formatted cookies for downloads", Kind::Switch, "0"),
-    d("network", "cookies_file", "Cookies file", "Path of a Netscape formatted cookies file", Kind::Text, ""),
-    // ---- interaction ----
+    d("network", "cookies_file", "Cookies", "Use Netscape formatted cookies for downloads", Kind::Text, ""),
+    // ---- Interface & interaction ----
     d("interaction", "h_before", "Configure before download", "", Kind::Header, ""),
     d("interaction", "download_type_init", "Download type", "", Kind::Choice(DOWNLOAD_TYPE), "Use previous selection"),
-    // ---- look and feel ----
+    // ---- Look & feel (AppearancePreferences.kt) ----
     d("look", "h_look", "Look & feel", "", Kind::Header, ""),
-    d("look", "dark_theme", "Dark theme", "", Kind::Choice(DARK_THEME), "On"),
+    d("look", "dark_theme", "Dark theme", "", Kind::SwitchDialog, "On"),
     d("look", "language", "Display language", "English", Kind::Note, ""),
-    // ---- about ----
-    d("about", "h_about", "About", "", Kind::Header, ""),
+    // ---- About (AboutPage.kt) ----
     d("about", "readme", "README", "Check the GitHub repository and the README", Kind::Action, ""),
     d("about", "release", "Latest release", "Look for changelogs and new versions", Kind::Action, ""),
     d("about", "issue", "GitHub issue", "Submit an issue for bug report or feature request", Kind::Action, ""),
-    d("about", "auto_update", "Auto update", "Automatically check for the latest version on GitHub", Kind::Switch, "1"),
+    d("about", "auto_update", "Auto update", "Automatically check for the latest version on GitHub", Kind::SwitchDialog, "1"),
     d("about", "check_update", "Check for updates", "", Kind::Action, ""),
-    // ---- troubleshooting ----
-    d("trouble", "h_trouble", "Troubleshooting", "", Kind::Header, ""),
+    // ---- values only reachable from dialogs ----
+    d("hidden", "sponsorblock_categories", "", "", Kind::Text, "default"),
+    d("hidden", "max_rate", "", "", Kind::Text, "1000"),
+    d("hidden", "proxy_url", "", "", Kind::Text, ""),
+    d("hidden", "sorting_fields", "", "", Kind::Text, ""),
+    d("hidden", "audio_convert_format", "", "", Kind::Text, "MP3"),
+    d("hidden", "update_channel", "", "", Kind::Text, "Stable"),
+    // ---- Troubleshooting (TroubleshootingPage.kt) ----
     d("trouble", "t_note", "", "Encountered an error? Before reporting a new issue, please search the issue tracker. Many problems are fixed by updating yt-dlp.", Kind::Note, ""),
-    d("trouble", "ytdlp_update", "Update yt-dlp", "Click to install the latest yt-dlp version", Kind::Action, ""),
-    d("trouble", "cookies", "Cookies", "Use Netscape formatted cookies for downloads", Kind::Switch, "0"),
+    d("trouble", "h_update", "Update", "", Kind::Header, ""),
+    d("trouble", "ytdlp_update", "Update yt-dlp", "", Kind::Action, ""),
+    d("trouble", "h_network", "Network", "", Kind::Header, ""),
+    d("trouble", "cookies_file", "Cookies", "Use Netscape formatted cookies for downloads", Kind::Text, ""),
+    d("trouble", "h_directory", "Download directory", "", Kind::Header, ""),
     d("trouble", "restrict_filenames", "Restrict filenames", "Limit filenames to specific characters to ensure compatibility", Kind::Switch, "0"),
 ];
 

@@ -328,6 +328,7 @@ pub struct Prefs {
     pub force_ipv4: bool,
     pub merge_audio_stream: bool,
     pub merge_to_mkv: bool,
+    pub debug: bool,
     // where things live
     pub video_dir: String,
     pub audio_dir: String,
@@ -364,7 +365,7 @@ impl Prefs {
             concurrent_fragments: s.get("concurrent").parse().unwrap_or(8),
             sponsor_block: s.on("sponsorblock"),
             sponsor_block_category: s.get("sponsorblock_categories"),
-            cookies: s.on("cookies") && !s.get("cookies_file").trim().is_empty(),
+            cookies: !s.get("cookies_file").trim().is_empty(),
             convert_audio: s.on("audio_convert"),
             audio_convert_format: s.idx("audio_convert_format", AUDIO_CONVERT),
             format_sorting: s.on("format_sorting"),
@@ -385,6 +386,7 @@ impl Prefs {
             force_ipv4: s.on("force_ipv4"),
             merge_audio_stream: s.on("multi_audio_stream"),
             merge_to_mkv: (download_subtitle && embed_subtitle) || s.on("merge_to_mkv"),
+            debug: s.on("debug"),
             video_dir: s.dir("video"),
             audio_dir: s.dir("audio"),
             private_dir: s.dir("private"),
@@ -648,6 +650,9 @@ pub fn build_download_args(o: &DlOpts, info: &VideoInfo, config_file: Option<&st
     }
     if p.force_ipv4 {
         add(&mut a, &["-4"]);
+    }
+    if p.debug {
+        add(&mut a, &["-v"]);
     }
     if p.use_download_archive {
         let content = std::fs::read_to_string(&p.archive_file).unwrap_or_default();

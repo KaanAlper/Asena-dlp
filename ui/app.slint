@@ -1,5 +1,5 @@
 import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem } from "theme.slint";
-import { Icon, IconButton, Btn, Label, Section, Field, Switch, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
+import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
 export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem }
 
 component TaskCard inherits Rectangle {
@@ -90,15 +90,13 @@ component Dialog inherits Rectangle {
         width: parent.width - 48px;
         height: min(box.preferred-height, parent.height - 80px);
         y: (parent.height - self.height) / 2;
-        background: Theme.surface;
-        border-radius: 4px;
-        border-width: 1px;
-        border-color: Theme.border;
+        background: Theme.container-high;
+        border-radius: Theme.r-dialog;
         TouchArea { }
         box := VerticalLayout {
-            padding: 22px;
-            spacing: 12px;
-            Text { text: root.title; font-size: 20px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
+            padding: 24px;
+            spacing: 16px;
+            Text { text: root.title; font-size: 24px; color: Theme.text; wrap: word-wrap; }
             @children
         }
     }
@@ -164,6 +162,7 @@ export component App inherits Window {
     in property <string> text-title;
     in property <string> text-hint;
     in-out property <string> text-value;
+    in property <bool> text-multiline: false;
 
     // ----- app update: 0 none, 1 downloading, 2 ready -----
     in property <int> update-state: 0;
@@ -181,6 +180,7 @@ export component App inherits Window {
     callback task-menu(int);
     callback task-action(int, int);
     callback pref-clicked(string);
+    callback pref-toggled(string);
     callback choice-picked(int);
     callback choice-dismissed();
     callback text-accepted(string);
@@ -307,7 +307,7 @@ export component App inherits Window {
             y: parent.height - 56px * 2 - 16px - 24px;
             width: 56px;
             height: 56px;
-            border-radius: Theme.r;
+            border-radius: Theme.r-fab;
             background: pa.pressed ? Theme.border : Theme.surface-hi;
             Icon { source: @image-url("icons/m/outlined_content_paste.svg"); tint: Theme.text; width: 24px; height: 24px; }
             pa := TouchArea { clicked => { field.paste(); } }
@@ -317,7 +317,7 @@ export component App inherits Window {
             y: parent.height - 56px - 24px;
             width: 56px;
             height: 56px;
-            border-radius: Theme.r;
+            border-radius: Theme.r-fab;
             background: !(root.engine-ready && root.url != "") ? Theme.surface-hi : da.pressed ? Theme.accent-dim : Theme.accent;
             Icon { source: @image-url("icons/m/outlined_file_download.svg"); tint: root.engine-ready && root.url != "" ? Theme.on-accent : Theme.muted; width: 24px; height: 24px; }
             da := TouchArea { clicked => { if (root.engine-ready && root.url != "") { root.open-sheet(root.url); } } }
@@ -334,6 +334,7 @@ export component App inherits Window {
                 for p in root.prefs: PrefRow {
                     item: p;
                     clicked => { root.pref-clicked(p.key); }
+                    toggled => { root.pref-toggled(p.key); }
                 }
             }
         }
@@ -461,8 +462,8 @@ export component App inherits Window {
         y: root.sheet-open ? parent.height - self.height : parent.height;
         animate y { duration: 240ms; easing: ease-out; }
         background: Theme.surface;
-        border-top-left-radius: 4px;
-        border-top-right-radius: 4px;
+        border-top-left-radius: Theme.r-dialog;
+        border-top-right-radius: Theme.r-dialog;
         TouchArea { }
         Flickable {
             sheet-content := VerticalLayout {
@@ -552,10 +553,11 @@ export component App inherits Window {
                 HorizontalLayout {
                     spacing: 10px;
                     alignment: end;
-                    Btn { width: 120px; text: "Cancel"; clicked => { root.close-sheet(); } }
+                    Btn { text: "Cancel"; has-icon: true; icon: @image-url("icons/m/outlined_cancel.svg"); clicked => { root.close-sheet(); } }
                     Btn {
-                        width: 150px;
                         text: "Download";
+                        has-icon: true;
+                        icon: @image-url("icons/m/filled_download_done.svg");
                         primary: true;
                         enabled: !root.sheet-loading && root.sheet-error == "";
                         clicked => { root.start-download(); }
@@ -573,8 +575,8 @@ export component App inherits Window {
         y: root.menu-task >= 0 ? parent.height - self.height : parent.height;
         animate y { duration: 200ms; easing: ease-out; }
         background: Theme.surface;
-        border-top-left-radius: 4px;
-        border-top-right-radius: 4px;
+        border-top-left-radius: Theme.r-dialog;
+        border-top-right-radius: Theme.r-dialog;
         TouchArea { }
         menu-content := VerticalLayout {
             padding-top: 14px;
@@ -620,12 +622,12 @@ export component App inherits Window {
         title: root.text-title;
         dismissed => { root.text-dismissed(); }
         if root.text-hint != "": Text { text: root.text-hint; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-        tf := Field { text <=> root.text-value; accepted => { root.text-accepted(root.text-value); } }
+        tf := Field { text <=> root.text-value; multiline: root.text-multiline; min-height: root.text-multiline ? 160px : 46px; accepted => { root.text-accepted(root.text-value); } }
         HorizontalLayout {
             spacing: 10px;
             alignment: end;
-            Btn { width: 110px; text: "Cancel"; clicked => { root.text-dismissed(); } }
-            Btn { width: 110px; text: "Save"; primary: true; clicked => { root.text-accepted(root.text-value); } }
+            TextBtn { text: "Cancel"; clicked => { root.text-dismissed(); } }
+            TextBtn { text: "Save"; clicked => { root.text-accepted(root.text-value); } }
         }
     }
     Dialog {
@@ -637,8 +639,8 @@ export component App inherits Window {
         HorizontalLayout {
             spacing: 10px;
             alignment: end;
-            Btn { width: 110px; text: "Later"; clicked => { root.update-popup = false; } }
-            Btn { width: 110px; text: "Install"; primary: true; clicked => { root.update-popup = false; root.install-update(); } }
+            TextBtn { text: "Later"; clicked => { root.update-popup = false; } }
+            TextBtn { text: "Install"; clicked => { root.update-popup = false; root.install-update(); } }
         }
     }
 }
