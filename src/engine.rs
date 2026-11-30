@@ -370,7 +370,7 @@ impl Prefs {
             audio_convert_format: s.idx("audio_convert_format", AUDIO_CONVERT),
             format_sorting: s.on("format_sorting"),
             sorting_fields: s.get("sorting_fields"),
-            video_format: s.idx("video_format", VIDEO_FORMATS),
+            video_format: s.idx("video_format", VIDEO_FORMATS) + 1,
             video_resolution: s.idx("video_quality", VIDEO_QUALITY),
             rate_limit: s.on("rate_limit"),
             max_download_rate: s.get("max_rate"),

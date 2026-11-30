@@ -141,6 +141,24 @@ export component Field inherits Rectangle {
 }
 
 /// Material 3 switch: 52x32 pill track, small thumb with an outline when off, larger thumb with a check when on.
+/// Material 3 radio button: a ring, with a dot when selected.
+export component Radio inherits Rectangle {
+    in property <bool> on;
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
+    border-width: 2px;
+    border-color: on ? Theme.accent : Theme.outline;
+    Rectangle {
+        x: (parent.width - self.width) / 2 - 2px;
+        y: (parent.height - self.height) / 2 - 2px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: on ? Theme.accent : transparent;
+    }
+}
+
 export component Switch inherits Rectangle {
     in property <bool> on;
     width: 52px;
@@ -222,58 +240,73 @@ export component Modal inherits Rectangle {
     TouchArea { enabled: root.open; clicked => { root.dismissed(); } }
 }
 
+/// Seal's PreferenceItem / PreferenceSwitch / PreferenceSwitchWithDivider / SettingItem / PreferenceSubtitle,
+/// with the same paddings: 8dp row, 8+24+16 icon, switch 20dp from the text and 6dp from the edge.
 export component PrefRow inherits Rectangle {
     in property <PrefItem> item;
     callback clicked();
     callback toggled();
     background: ta.pressed && item.kind != 0 && item.kind != 6 ? Theme.surface-hi : transparent;
     VerticalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: item.kind == 0 ? 20px : item.kind == 7 ? 20px : 12px;
-        padding-bottom: item.kind == 0 ? 8px : item.kind == 7 ? 20px : 12px;
-        if item.kind == 0: Text { text: item.title; color: Theme.accent; font-size: 14px; font-weight: 500; }
-        if item.kind == 6: Text { text: item.desc; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+        padding-top: item.kind == 0 ? 20px : item.kind == 7 ? 20px : item.kind == 10 ? 16px : 12px;
+        padding-bottom: item.kind == 0 ? 8px : item.kind == 7 ? 20px : item.kind == 10 ? 16px : 12px;
+        if item.kind == 0: HorizontalLayout {
+            padding-left: 16px;
+            Text { text: item.title; color: Theme.accent; font-size: 14px; font-weight: 500; }
+        }
+        if item.kind == 6: HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            Text { text: item.desc; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        }
         if item.kind != 0 && item.kind != 6: HorizontalLayout {
-            spacing: 16px;
-            if item.has-icon: Icon {
-                width: 24px;
-                height: 24px;
-                y: (parent.height - self.height) / 2;
-                source: item.icon;
-                tint: item.kind == 7 ? Theme.accent : Theme.muted;
+            padding-left: item.kind == 7 ? 16px : 8px;
+            padding-right: item.kind == 7 ? 16px : 8px;
+            spacing: 0px;
+            if item.has-icon: Rectangle {
+                width: item.kind == 7 ? 40px : 48px;
+                Icon {
+                    x: item.kind == 7 ? 0px : 8px;
+                    y: (parent.height - self.height) / 2;
+                    width: 24px;
+                    height: 24px;
+                    source: item.icon;
+                    tint: item.kind == 7 ? Theme.accent : Theme.muted;
+                }
             }
-            if item.kind == 10: Rectangle {
-                width: 20px;
-                height: 20px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 10px;
-                border-width: 2px;
-                border-color: item.on ? Theme.accent : Theme.outline;
-                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: item.on ? Theme.accent : transparent; }
-            }
-            if !item.has-icon && item.kind != 7: Rectangle { width: 0px; }
+            if !item.has-icon: Rectangle { width: item.kind == 7 ? 12px : (item.kind == 1 || item.kind == 8) ? 20px : 8px; }
             VerticalLayout {
+                horizontal-stretch: 1;
                 spacing: 2px;
                 alignment: center;
-                Text { text: item.title; color: Theme.text; font-size: item.kind == 7 ? 22px : 16px; font-weight: item.kind == 7 ? 400 : 500; wrap: word-wrap; overflow: elide; }
+                Text { text: item.title; color: Theme.text; font-size: item.kind == 7 ? 22px : item.kind == 10 ? 20px : 16px; font-weight: item.kind == 7 || item.kind == 10 ? 400 : 500; wrap: word-wrap; overflow: elide; }
                 if item.desc != "": Text { text: item.desc; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
                 if item.value != "" && item.kind != 1 && item.kind != 7 && item.kind != 8: Text { text: item.value; color: Theme.accent; font-size: 14px; overflow: elide; }
             }
-            if item.kind == 1: Switch { on: item.on; y: (parent.height - self.height) / 2; }
-            if item.kind == 8: Rectangle {
-                width: 1px;
-                height: 32px;
-                y: (parent.height - self.height) / 2;
-                background: Theme.text;
-                opacity: 0.3;
+            if item.kind == 2 || item.kind == 3 || item.kind == 4 || item.kind == 5: Rectangle { width: 8px; }
+            if item.kind == 1: Rectangle {
+                width: 20px + 52px + 6px;
+                Switch { x: 20px; y: (parent.height - self.height) / 2; on: item.on; }
             }
             if item.kind == 8: Rectangle {
-                width: 52px + 6px;
-                height: 32px;
-                y: (parent.height - self.height) / 2;
-                Switch { on: item.on; x: 0px; }
+                width: 8px + 1px + 8px;
+                Rectangle {
+                    x: 8px;
+                    width: 1px;
+                    height: 32px;
+                    y: (parent.height - self.height) / 2;
+                    background: Theme.text;
+                    opacity: 0.3;
+                }
+            }
+            if item.kind == 8: Rectangle {
+                width: 6px + 52px + 6px;
+                Switch { x: 6px; y: (parent.height - self.height) / 2; on: item.on; }
                 TouchArea { clicked => { root.toggled(); } }
+            }
+            if item.kind == 10: Rectangle {
+                width: 40px;
+                Radio { x: 10px; y: (parent.height - self.height) / 2; on: item.on; }
             }
         }
     }

@@ -648,8 +648,9 @@ fn wire_sheet(ui: &App, sh: &Sh) {
             "video_quality" => ("Video quality", settings::VIDEO_QUALITY, ui.get_opt_video_quality()),
             _ => ("Audio format", AUDIO_CHOICES, ui.get_opt_audio_format()),
         };
+        let kd = key.clone();
         *s.pending.lock().unwrap() = Pending::Sheet(key);
-        open_choice(&ui, title, opts, &cur);
+        open_choice(&ui, &kd, title, opts, &cur);
     });
 
     let (weak, s) = (ui.as_weak(), sh.clone());
@@ -662,10 +663,39 @@ fn wire_sheet(ui: &App, sh: &Sh) {
     });
 }
 
-fn open_choice(ui: &App, title: &str, options: &[&str], current: &str) {
+fn choice_desc(key: &str, option: &str) -> &'static str {
+    match (key, option) {
+        ("video_format", "Legacy") => "Prefer MP4(H.264) formats for sharing to other apps",
+        ("video_format", "Quality") => "Prefer AV1, VP9 or H.265 formats for watching in compatible apps",
+        _ => "",
+    }
+}
+
+fn choice_body(key: &str) -> &'static str {
+    match key {
+        "video_quality" => "Limit the video quality when multiple are present",
+        _ => "",
+    }
+}
+
+/// Seal's SealDialog with radio rows: icon, centred title, dividers, Cancel and Confirm.
+fn open_choice(ui: &App, key: &str, title: &str, options: &[&str], current: &str) {
     ui.set_choice_title(title.into());
-    ui.set_choice_options(model(options.iter().map(|o| SharedString::from(*o)).collect()));
-    ui.set_choice_index(options.iter().position(|o| o.eq_ignore_ascii_case(current)).map(|i| i as i32).unwrap_or(-1));
+    ui.set_choice_body(choice_body(key).into());
+    match pref_icon("", key).and_then(load_icon) {
+        Some(img) => {
+            ui.set_choice_icon(img);
+            ui.set_choice_has_icon(true);
+        }
+        None => ui.set_choice_has_icon(false),
+    }
+    ui.set_choice_options(model(
+        options
+            .iter()
+            .map(|o| crate::ChoiceOption { title: (*o).into(), desc: choice_desc(key, o).into() })
+            .collect(),
+    ));
+    ui.set_choice_index(options.iter().position(|o| o.eq_ignore_ascii_case(current)).map(|i| i as i32).unwrap_or(0));
     ui.set_choice_open(true);
 }
 
@@ -689,7 +719,7 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>) {
     prefs.create_thumbnail = ui.get_opt_thumb();
     prefs.sponsor_block = ui.get_opt_sponsor();
     let pos = |list: &[&str], v: SharedString| list.iter().position(|o| *o == v.as_str()).unwrap_or(0);
-    prefs.video_format = pos(settings::VIDEO_FORMATS, ui.get_opt_video_format());
+    prefs.video_format = pos(settings::VIDEO_FORMATS, ui.get_opt_video_format()) + 1;
     prefs.video_resolution = pos(settings::VIDEO_QUALITY, ui.get_opt_video_quality());
     match ui.get_opt_audio_format().as_str() {
         "MP3" => {
@@ -932,10 +962,20 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                 s.save();
                 refresh_prefs(&ui, &s);
             }
+            Kind::Choice(_) if key == "concurrent" => {
+                let n: u32 = s.settings.lock().unwrap().get("concurrent").parse().unwrap_or(8);
+                ui.set_slider_step(match n { 0..=1 => 0, 2..=8 => 1, 9..=16 => 2, _ => 3 });
+                ui.set_slider_title("Multi-threaded download".into());
+                if let Some(img) = load_icon("outlined_offline_bolt") {
+                    ui.set_slider_icon(img);
+                }
+                ui.set_slider_text(slider_text(ui.get_slider_step()).into());
+                ui.set_slider_open(true);
+            }
             Kind::Choice(opts) => {
                 *s.pending.lock().unwrap() = Pending::Pref(page.clone(), key.clone());
                 let cur = s.settings.lock().unwrap().get(&key);
-                open_choice(&ui, d.title, opts, &cur);
+                open_choice(&ui, &key, d.title, opts, &cur);
             }
             Kind::Text => {
                 *s.pending.lock().unwrap() = Pending::Pref(page.clone(), key.clone());
@@ -972,8 +1012,9 @@ fn wire_prefs(ui: &App, sh: &Sh) {
     });
 
     let (weak, s) = (ui.as_weak(), sh.clone());
-    ui.on_choice_picked(move |i| {
+    ui.on_choice_confirmed(move || {
         let ui = weak.unwrap();
+        let i = ui.get_choice_index();
         ui.set_choice_open(false);
         let pending = std::mem::replace(&mut *s.pending.lock().unwrap(), Pending::None);
         let pick = |page: &str, key: &str| -> Option<String> {
@@ -1023,10 +1064,25 @@ fn wire_prefs(ui: &App, sh: &Sh) {
     });
     let weak = ui.as_weak();
     ui.on_choice_dismissed(move || weak.unwrap().set_choice_open(false));
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_slider_confirmed(move || {
+        let ui = weak.unwrap();
+        ui.set_slider_open(false);
+        s.settings.lock().unwrap().set("concurrent", slider_count(ui.get_slider_step()).to_string());
+        s.save();
+        refresh_prefs(&ui, &s);
+    });
+    let weak = ui.as_weak();
+    ui.on_slider_dismissed(move || weak.unwrap().set_slider_open(false));
 
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_text_accepted(move |v| {
         let ui = weak.unwrap();
+        let is_rate = matches!(&*s.pending.lock().unwrap(), Pending::Text(k) if k == "max_rate");
+        if is_rate && !v.trim().parse::<u32>().map(|n| (1..=1_000_000).contains(&n)).unwrap_or(false) {
+            ui.set_text_error("Invalid input".into());
+            return;
+        }
         ui.set_text_open(false);
         match std::mem::replace(&mut *s.pending.lock().unwrap(), Pending::None) {
             Pending::Pref(_, key) | Pending::Text(key) => {
@@ -1048,7 +1104,25 @@ fn text_dialog(ui: &App, sh: &Sh, key: &str, title: &str) {
     *sh.pending.lock().unwrap() = Pending::Text(key.to_string());
     ui.set_text_title(title.into());
     ui.set_text_multiline(false);
-    ui.set_text_hint(text_hint(key).into());
+    let (icon_key, body, label, suffix) = match key {
+        "max_rate" => ("rate_limit", "Limit the maximum download speed", "Maximum rate", "K"),
+        "proxy_url" => ("proxy", "Use proxy for internet connections", "Proxy", ""),
+        "sponsorblock_categories" => ("sponsorblock", "", "", ""),
+        "sorting_fields" => ("format_sorting", "", "", ""),
+        _ => ("", "", "", ""),
+    };
+    match pref_icon("", icon_key).and_then(load_icon) {
+        Some(img) => {
+            ui.set_text_icon(img);
+            ui.set_text_has_icon(true);
+        }
+        None => ui.set_text_has_icon(false),
+    }
+    ui.set_text_body(body.into());
+    ui.set_text_label(label.into());
+    ui.set_text_suffix(suffix.into());
+    ui.set_text_error("".into());
+    ui.set_text_hint(if body.is_empty() { text_hint(key) } else { "" }.into());
     ui.set_text_value(sh.settings.lock().unwrap().get(key).into());
     ui.set_text_open(true);
 }
@@ -1058,7 +1132,7 @@ fn switch_dialog(ui: &App, sh: &Sh, key: &str) {
     let choice = |k: &str, title: &str, opts: &'static [&'static str]| {
         *sh.pending.lock().unwrap() = Pending::Choice(k.to_string(), opts);
         let cur = sh.settings.lock().unwrap().get(k);
-        open_choice(ui, title, opts, &cur);
+        open_choice(ui, k, title, opts, &cur);
     };
     match key {
         "download_archive" => {
@@ -1079,6 +1153,15 @@ fn switch_dialog(ui: &App, sh: &Sh, key: &str) {
         "auto_update" => choice("update_channel", "Update channel", settings::UPDATE_CHANNEL),
         _ => {}
     }
+}
+
+/// ConcurrentDownloadDialog: slider 0..1 in steps; count = 1 for the first stop, else step * 8.
+fn slider_count(step: i32) -> u32 {
+    if step <= 0 { 1 } else { step as u32 * 8 }
+}
+
+fn slider_text(step: i32) -> String {
+    format!("{} thread(s) would be used to download DASH/HLS native video concurrently.", slider_count(step))
 }
 
 fn text_hint(key: &str) -> &'static str {

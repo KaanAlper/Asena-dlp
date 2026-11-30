@@ -1,7 +1,7 @@
-import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem } from "theme.slint";
+import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption } from "theme.slint";
 import { Palette } from "std-widgets.slint";
-import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
-export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem }
+import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Radio, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
+export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption }
 
 /// Seal's VideoCardV2: a Card with the thumbnail on top (state label, action button, duration over it),
 /// then title, uploader and the more button.
@@ -117,6 +117,8 @@ component MenuItem inherits Rectangle {
 component Dialog inherits Rectangle {
     in property <bool> open;
     in property <string> title;
+    in property <image> icon;
+    in property <bool> has-icon: false;
     callback dismissed();
     Modal { open: root.open; dismissed => { root.dismissed(); } }
     Rectangle {
@@ -131,7 +133,11 @@ component Dialog inherits Rectangle {
         box := VerticalLayout {
             padding: 24px;
             spacing: 16px;
-            Text { text: root.title; font-size: 24px; color: Theme.text; wrap: word-wrap; }
+            if root.has-icon: Rectangle {
+                height: 24px;
+                Image { source: root.icon; colorize: Theme.accent; width: 24px; height: 24px; x: (parent.width - self.width) / 2; }
+            }
+            Text { text: root.title; font-size: 24px; color: Theme.text; wrap: word-wrap; horizontal-alignment: root.has-icon ? center : left; }
             @children
         }
     }
@@ -200,11 +206,25 @@ export component App inherits Window {
     // ----- dialogs -----
     in property <bool> choice-open: false;
     in property <string> choice-title;
-    in property <[string]> choice-options;
-    in property <int> choice-index;
+    in property <string> choice-body;
+    in property <image> choice-icon;
+    in property <bool> choice-has-icon: false;
+    in property <[ChoiceOption]> choice-options;
+    in-out property <int> choice-index;
+    in property <bool> slider-open: false;
+    in property <string> slider-title;
+    in property <string> slider-text;
+    in property <image> slider-icon;
+    in-out property <int> slider-step: 0;
     in property <bool> text-open: false;
     in property <string> text-title;
     in property <string> text-hint;
+    in property <string> text-body;
+    in property <string> text-label;
+    in property <string> text-suffix;
+    in property <string> text-error;
+    in property <image> text-icon;
+    in property <bool> text-has-icon: false;
     in-out property <string> text-value;
     in property <bool> text-multiline: false;
 
@@ -225,7 +245,9 @@ export component App inherits Window {
     callback task-action(int, int);
     callback pref-clicked(string);
     callback pref-toggled(string);
-    callback choice-picked(int);
+    callback choice-confirmed();
+    callback slider-confirmed();
+    callback slider-dismissed();
     callback choice-dismissed();
     callback text-accepted(string);
     callback text-dismissed();
@@ -687,39 +709,117 @@ export component App inherits Window {
     Dialog {
         open: root.choice-open;
         title: root.choice-title;
+        icon: root.choice-icon;
+        has-icon: root.choice-has-icon;
         dismissed => { root.choice-dismissed(); }
+        if root.choice-body != "": Text { text: root.choice-body; color: Theme.text; font-size: 16px; wrap: word-wrap; }
+        Rectangle { height: 1px; background: Theme.border; }
         VerticalLayout {
             for o[i] in root.choice-options: Rectangle {
-                height: 48px;
+                min-height: o.desc != "" ? 76px : 48px;
                 background: ct.pressed ? Theme.surface-hi : transparent;
-                HorizontalLayout {
-                    spacing: 12px;
-                    Rectangle {
-                        width: 20px;
-                        height: 20px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 4px;
-                        border-width: 2px;
-                        border-color: i == root.choice-index ? Theme.accent : Theme.border;
-                        Rectangle { width: 8px; height: 8px; border-radius: 4px; background: i == root.choice-index ? Theme.accent : transparent; }
-                    }
-                    Text { text: o; color: Theme.text; font-size: 16px; vertical-alignment: center; }
+                if o.desc == "": HorizontalLayout {
+                    padding-left: 8px;
+                    spacing: 0px;
+                    Rectangle { width: 40px; Radio { x: 10px; y: (parent.height - self.height) / 2; on: i == root.choice-index; } }
+                    Text { text: o.title; color: Theme.text; font-size: 16px; vertical-alignment: center; }
                 }
-                ct := TouchArea { clicked => { root.choice-picked(i); } }
+                if o.desc != "": HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 16px;
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 0px;
+                            Rectangle { width: 48px; Radio { x: 12px; y: (parent.height - self.height) / 2; on: i == root.choice-index; } }
+                            Text { text: o.title; color: Theme.text; font-size: 16px; font-weight: 500; vertical-alignment: center; }
+                        }
+                        Text { x: 48px; text: o.desc; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                    }
+                }
+                ct := TouchArea { clicked => { root.choice-index = i; } }
             }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            TextBtn { text: "Cancel"; clicked => { root.choice-dismissed(); } }
+            TextBtn { text: "Confirm"; clicked => { root.choice-confirmed(); } }
+        }
+    }
+    Dialog {
+        open: root.slider-open;
+        title: root.slider-title;
+        icon: root.slider-icon;
+        has-icon: true;
+        dismissed => { root.slider-dismissed(); }
+        Text { text: root.slider-text; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        // Material 3 slider with three steps: a track, four stops, a 4x32 thumb
+        Rectangle {
+            height: 40px;
+            Rectangle {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: parent.width;
+                height: 16px;
+                border-radius: 8px;
+                background: Theme.accent-bg;
+            }
+            Rectangle {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: (parent.width - 4px) * root.slider-step / 3 + 2px;
+                height: 16px;
+                border-radius: 8px;
+                background: Theme.accent;
+            }
+            for k in 4: Rectangle {
+                x: (parent.width - 4px) * k / 3;
+                y: (parent.height - self.height) / 2;
+                width: 4px;
+                height: 4px;
+                border-radius: 2px;
+                background: k <= root.slider-step ? Theme.on-accent : Theme.accent;
+            }
+            Rectangle {
+                x: (parent.width - 4px) * root.slider-step / 3;
+                y: (parent.height - self.height) / 2;
+                width: 4px;
+                height: 32px;
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+            TouchArea {
+                clicked => { root.slider-step = max(0, min(3, round(self.mouse-x / self.width * 3))); }
+                moved => { root.slider-step = max(0, min(3, round(self.mouse-x / self.width * 3))); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            TextBtn { text: "Cancel"; clicked => { root.slider-dismissed(); } }
+            TextBtn { text: "Confirm"; clicked => { root.slider-confirmed(); } }
         }
     }
     Dialog {
         open: root.text-open;
         title: root.text-title;
+        icon: root.text-icon;
+        has-icon: root.text-has-icon;
         dismissed => { root.text-dismissed(); }
+        if root.text-body != "": Text { text: root.text-body; color: Theme.text; font-size: 16px; wrap: word-wrap; }
+        if root.text-label != "": Text { text: root.text-label; color: Theme.accent; font-size: 12px; }
         if root.text-hint != "": Text { text: root.text-hint; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        if root.text-error != "": Text { text: root.text-error; color: Theme.danger; font-size: 12px; }
         tf := Field { text <=> root.text-value; multiline: root.text-multiline; min-height: root.text-multiline ? 160px : 46px; accepted => { root.text-accepted(root.text-value); } }
         HorizontalLayout {
             spacing: 10px;
             alignment: end;
             TextBtn { text: "Cancel"; clicked => { root.text-dismissed(); } }
-            TextBtn { text: "Save"; clicked => { root.text-accepted(root.text-value); } }
+            TextBtn { text: "Confirm"; clicked => { root.text-accepted(root.text-value); } }
         }
     }
     Dialog {

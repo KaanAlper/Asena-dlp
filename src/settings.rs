@@ -37,13 +37,14 @@ const fn d(page: &'static str, key: &'static str, title: &'static str, desc: &'s
     Def { page, key, title, desc, kind, default }
 }
 
-pub const VIDEO_FORMATS: &[&str] = &["Not specified (default)", "Prefer compatibility", "Prefer quality"];
+/// Seal: FORMAT_COMPATIBILITY ("Legacy") and FORMAT_QUALITY ("Quality").
+pub const VIDEO_FORMATS: &[&str] = &["Legacy", "Quality"];
 pub const VIDEO_QUALITY: &[&str] = &[
     "Best quality", "2160p", "1440p", "1080p", "720p", "480p", "360p", "Lowest quality",
 ];
 pub const AUDIO_CONVERT: &[&str] = &["MP3", "M4A"];
 pub const SUB_CONVERT: &[&str] = &["Not specified (default)", "ASS", "SRT", "VTT", "LRC"];
-pub const CONCURRENT: &[&str] = &["1", "2", "4", "8", "16", "32"];
+pub const CONCURRENT: &[&str] = &["1", "8", "16", "24"];
 pub const DOWNLOAD_TYPE: &[&str] = &["Use previous selection", "Audio", "Video", "Command"];
 pub const DARK_THEME: &[&str] = &["Follow system", "On", "Off"];
 pub const UPDATE_CHANNEL: &[&str] = &["Stable", "Pre-release"];
@@ -86,7 +87,7 @@ pub const DEFS: &[Def] = &[
     d("format", "embed_metadata", "Embed metadata", "Embed metadata and video thumbnail into the audio file", Kind::Switch, "1"),
     d("format", "crop_artwork", "Crop artwork", "Crop embedded image into square", Kind::Switch, "0"),
     d("format", "h_video", "Video", "", Kind::Header, ""),
-    d("format", "video_format", "Preferred video format", "", Kind::Choice(VIDEO_FORMATS), "Prefer quality"),
+    d("format", "video_format", "Preferred video format", "", Kind::Choice(VIDEO_FORMATS), "Quality"),
     d("format", "video_quality", "Video quality", "", Kind::Choice(VIDEO_QUALITY), "Best quality"),
     d("format", "embed_thumbnail", "Embed thumbnail", "Embed thumbnails into videos", Kind::Switch, "0"),
     d("format", "merge_to_mkv", "Remux video container", "Remux videos into MKV container for better compatibility", Kind::Switch, "0"),
