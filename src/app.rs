@@ -2201,6 +2201,24 @@ struct FormatCtx {
     others: Vec<(String, String)>,
     duration: f64,
     audio: bool,
+    clip_start: u64,
+    clip_end: u64,
+}
+
+/// Parses seconds (`90`) or `mm:ss` (`1:30`) or `hh:mm:ss` (`1:02:03`).
+fn parse_timestamp(s: &str) -> Option<u64> {
+    let parts: Vec<&str> = s.trim().split(':').collect();
+    match parts.as_slice() {
+        [sec] => sec.parse::<u64>().ok(),
+        [m, s] => Some(m.parse::<u64>().ok()?.checked_mul(60)?.checked_add(s.parse::<u64>().ok()?)?),
+        [h, m, s] => Some(
+            h.parse::<u64>().ok()?
+                .checked_mul(3600)?
+                .checked_add(m.parse::<u64>().ok()?.checked_mul(60)?)?
+                .checked_add(s.parse::<u64>().ok()?)?,
+        ),
+        _ => None,
+    }
 }
 
 fn cell_for(f: &crate::engine::Format, index: usize, selected: bool, role: i32, duration: f64) -> FormatCell {
@@ -2320,6 +2338,8 @@ fn open_formats(ui: &App, sh: &Sh, url: &str, audio: bool) {
                     };
                     let merge = !audio && st.on("multi_audio_stream");
                     let duration = info.duration.unwrap_or(0.0);
+                    let dur_u = duration.round().max(0.0) as u64;
+                    let chapters = info.chapters.as_ref().map(|c| c.len() as i32).unwrap_or(0);
                     *s.fmt.lock().unwrap() = Some(FormatCtx {
                         url: url.clone(),
                         sel: Selection::new(all, info.suggested(), merge),
@@ -2330,7 +2350,16 @@ fn open_formats(ui: &App, sh: &Sh, url: &str, audio: bool) {
                         others: oth,
                         duration,
                         audio,
+                        clip_start: 0,
+                        clip_end: dur_u,
                     });
+                    ui.set_fmt_can_clip(st.on("clip_video") && dur_u > 0);
+                    ui.set_fmt_clipping(false);
+                    ui.set_fmt_splitting(false);
+                    ui.set_fmt_chapter_count(chapters);
+                    ui.set_fmt_clip_start(engine::clock(0).into());
+                    ui.set_fmt_clip_end(engine::clock(dur_u).into());
+                    ui.set_fmt_clip_label(format!("{} - {}", engine::clock(0), engine::clock(dur_u)).into());
                     match thumb.and_then(|p| Image::load_from_path(&p).ok()) {
                         Some(img) => {
                             ui.set_fmt_thumb(img);
@@ -2391,12 +2420,54 @@ fn wire_formats(ui: &App, sh: &Sh) {
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_fmt_thumbnail(move || {
+        let ui = weak.unwrap();
+        if ui.get_fmt_has_thumb() {
+            ui.set_fmt_thumb_open(true);
+        } else if let Some(c) = s.fmt.lock().unwrap().as_ref() {
+            if let Some(u) = engine::thumbnail_candidates(&c.info).first() {
+                platform::open_url(u);
+            }
+        }
+    });
+    let s = sh.clone();
+    ui.on_fmt_thumb_open_url(move || {
         if let Some(c) = s.fmt.lock().unwrap().as_ref() {
             if let Some(u) = engine::thumbnail_candidates(&c.info).first() {
                 platform::open_url(u);
             }
         }
-        let _ = &weak;
+    });
+    let weak = ui.as_weak();
+    ui.on_fmt_clip_toggle(move || {
+        let ui = weak.unwrap();
+        let next = !ui.get_fmt_clipping();
+        ui.set_fmt_clipping(next);
+        if next {
+            ui.set_fmt_splitting(false);
+            ui.set_fmt_clip_dialog_open(true);
+        }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_clip_save(move || {
+        let ui = weak.unwrap();
+        let Some(start) = parse_timestamp(&ui.get_fmt_clip_start()) else {
+            return toast(&ui, "Invalid time range");
+        };
+        let Some(end) = parse_timestamp(&ui.get_fmt_clip_end()) else {
+            return toast(&ui, "Invalid time range");
+        };
+        let mut g = s.fmt.lock().unwrap();
+        let Some(c) = g.as_mut() else { return };
+        let max_dur = c.duration.round().max(0.0) as u64;
+        if start >= end || (max_dur > 0 && end > max_dur) {
+            return toast(&ui, "Invalid time range");
+        }
+        c.clip_start = start;
+        c.clip_end = end;
+        ui.set_fmt_clip_start(engine::clock(start).into());
+        ui.set_fmt_clip_end(engine::clock(end).into());
+        ui.set_fmt_clip_label(format!("{} - {}", engine::clock(start), engine::clock(end)).into());
+        ui.set_fmt_clip_dialog_open(false);
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_fmt_rename(move || {
@@ -2419,7 +2490,15 @@ fn wire_formats(ui: &App, sh: &Sh) {
         ui.set_text_value(cur.into());
         ui.set_text_open(true);
     });
-    ui.on_fmt_split(|| {});
+    let weak = ui.as_weak();
+    ui.on_fmt_split(move || {
+        let ui = weak.unwrap();
+        let next = !ui.get_fmt_splitting();
+        ui.set_fmt_splitting(next);
+        if next {
+            ui.set_fmt_clipping(false);
+        }
+    });
 
     // subtitles: the chips of the suggested ones, and the dialog with all of them
     let (weak, s) = (ui.as_weak(), sh.clone());
@@ -2497,6 +2576,12 @@ fn enqueue_with_formats(ui: &App, sh: &Sh, c: FormatCtx) {
     prefs.merge_audio_stream = merge;
     prefs.extract_audio = c.audio || audio_only;
     prefs.new_title = c.title.clone();
+    if ui.get_fmt_clipping() && c.clip_start < c.clip_end {
+        prefs.video_clips = vec![(c.clip_start, c.clip_end)];
+    }
+    if ui.get_fmt_splitting() {
+        prefs.split_by_chapter = true;
+    }
     if !c.subs_chosen.is_empty() {
         prefs.download_subtitle = true;
         let auto = c.subs_chosen.iter().any(|k| c.others.iter().any(|(o, _)| o == k) && !c.suggested.iter().any(|(s, _)| s == k));

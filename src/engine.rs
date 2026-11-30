@@ -349,6 +349,9 @@ impl Engine {
 // ---------------------------------------------------------------------------------------------
 
 pub const OUTPUT_TEMPLATE_ID: &str = "%(title).200B [%(id)s].%(ext)s";
+const OUTPUT_TEMPLATE_CLIPS: &str = "%(title).200B [%(section_start)d-%(section_end)d].%(ext)s";
+const OUTPUT_TEMPLATE_CHAPTERS: &str = "chapter:%(title).200B/%(section_number)d - %(section_title).200B.%(ext)s";
+const OUTPUT_TEMPLATE_SPLIT: &str = "%(title).200B/%(title).200B.%(ext)s";
 const BASENAME: &str = "%(title).200B";
 const PLAYLIST_TITLE_SUBDIRECTORY_PREFIX: &str = "%(playlist)s/";
 const CROP_ARTWORK_COMMAND: &str =
@@ -403,6 +406,8 @@ pub struct Prefs {
     /// Seal's `formatIdString`: ids picked on the format page, joined with `+`.
     pub format_id: String,
     pub new_title: String,
+    pub video_clips: Vec<(u64, u64)>,
+    pub split_by_chapter: bool,
     /// Seal's `useCustomAudioPreset`, `audioFormat` (0 any, 1 opus, 2 m4a) and `audioQuality` (0 best .. 5 lowest).
     pub use_custom_audio_preset: bool,
     pub audio_format: usize,
@@ -468,6 +473,8 @@ impl Prefs {
             debug: s.on("debug"),
             format_id: String::new(),
             new_title: String::new(),
+            video_clips: Vec::new(),
+            split_by_chapter: false,
             use_custom_audio_preset: s.get("custom_audio_preset") == "1",
             audio_format: s.get("audio_format_preferred").parse().unwrap_or(0),
             audio_quality: s.get("audio_quality").parse().unwrap_or(0),
@@ -922,11 +929,25 @@ pub fn build_download_args(o: &DlOpts, info: &VideoInfo, config_file: Option<&st
         path.push_str(info.extractor_key.as_deref().unwrap_or(""));
     }
     add(&mut a, &["-P", &path]);
+    for (start, end) in &p.video_clips {
+        add(&mut a, &["--download-sections", &format!("*{start}-{end}")]);
+    }
     if !p.new_title.is_empty() {
         add(&mut a, &["--replace-in-metadata", "title", ".+", &p.new_title]);
     }
     add(&mut a, &["-P", &format!("temp:{}", p.temp_dir)]);
-    output.push_str(&p.output_template);
+    if p.split_by_chapter {
+        add(&mut a, &["-o", OUTPUT_TEMPLATE_CHAPTERS]);
+        add(&mut a, &["--split-chapters"]);
+    }
+    let tmpl = if p.split_by_chapter {
+        OUTPUT_TEMPLATE_SPLIT
+    } else if p.video_clips.is_empty() {
+        &p.output_template
+    } else {
+        OUTPUT_TEMPLATE_CLIPS
+    };
+    output.push_str(tmpl);
     add(&mut a, &["-o", &output]);
     add(&mut a, &["--newline", "--progress-template"]);
     add(&mut a, &["download:ASD|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"]);
@@ -1218,5 +1239,21 @@ mod tests {
     fn error_line_is_picked() {
         let e = last_error("WARNING: x\nERROR: [youtube] abc: Video unavailable\n");
         assert_eq!(e, "[youtube] abc: Video unavailable");
+    }
+
+    #[test]
+    fn clips_and_split_by_chapter_match_seal() {
+        let (mut o, info) = opts();
+        o.prefs.video_clips = vec![(10, 45)];
+        let a = build_download_args(&o, &info, None).unwrap();
+        assert!(has(&a, &["--download-sections", "*10-45"]));
+        assert!(has(&a, &["-o", OUTPUT_TEMPLATE_CLIPS]));
+
+        let (mut o2, info2) = opts();
+        o2.prefs.split_by_chapter = true;
+        let a2 = build_download_args(&o2, &info2, None).unwrap();
+        assert!(has(&a2, &["-o", OUTPUT_TEMPLATE_CHAPTERS]));
+        assert!(a2.contains(&"--split-chapters".into()));
+        assert!(has(&a2, &["-o", OUTPUT_TEMPLATE_SPLIT]));
     }
 }
