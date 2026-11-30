@@ -55,6 +55,12 @@ android {
     }
 }
 
+// youtubedl-android still ships Kotlin 1.7's jdk7/jdk8 stdlib jars; since 1.8 their classes live in kotlin-stdlib itself.
+configurations.all {
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk7")
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
+}
+
 dependencies {
     // Only for FileProvider (installing updates, opening files).
     implementation("androidx.core:core:1.13.1")

@@ -713,6 +713,52 @@ pub fn build_download_args(o: &DlOpts, info: &VideoInfo, config_file: Option<&st
     Ok(a)
 }
 
+/// Every thumbnail Slint can show, best first. yt-dlp lists the biggest last and the biggest does not always
+/// exist (YouTube answers 404 for `maxresdefault.jpg` on many videos), so the caller tries them in order.
+pub fn thumbnail_candidates(v: &VideoInfo) -> Vec<String> {
+    let ok_ext = |u: &str| {
+        let u = u.split('?').next().unwrap_or(u);
+        u.ends_with(".jpg") || u.ends_with(".jpeg") || u.ends_with(".png")
+    };
+    let mut out: Vec<String> = Vec::new();
+    for t in v.thumbnails.iter().flatten().rev() {
+        if let Some(u) = t.get("url").and_then(|u| u.as_str()).filter(|u| ok_ext(u)) {
+            out.push(u.to_string());
+        }
+    }
+    if let Some(u) = v.thumbnail.as_deref().filter(|u| ok_ext(u)) {
+        out.push(u.to_string());
+    }
+    // YouTube always has this one
+    if v.extractor_key.as_deref() == Some("Youtube") && !v.id.is_empty() {
+        out.push(format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", v.id));
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|u| seen.insert(u.clone()));
+    out
+}
+
+/// The same for one entry of a flat playlist (a JSON object).
+pub fn thumbnail_candidates_json(v: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(list) = v.get("thumbnails").and_then(|t| t.as_array()) {
+        for t in list.iter().rev() {
+            if let Some(u) = t.get("url").and_then(|u| u.as_str()) {
+                let bare = u.split('?').next().unwrap_or(u);
+                if bare.ends_with(".jpg") || bare.ends_with(".jpeg") || bare.ends_with(".png") {
+                    out.push(u.to_string());
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        if let Some(id) = v.get("id").and_then(|i| i.as_str()).filter(|_| v.get("ie_key").and_then(|k| k.as_str()) == Some("Youtube")) {
+            out.push(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
+        }
+    }
+    out
+}
+
 pub fn pick_thumbnail(v: &VideoInfo) -> String {
     v.thumbnails
         .iter()
@@ -883,6 +929,25 @@ mod tests {
         assert!(has(&a, &["-r", "500K"]));
         std::fs::write(&o.prefs.archive_file, "youtube abc\n").unwrap();
         assert!(build_download_args(&o, &v, None).is_err());
+    }
+
+    #[test]
+    fn thumbnails_fall_back_from_the_biggest() {
+        let v = VideoInfo {
+            id: "abc".into(),
+            extractor_key: Some("Youtube".into()),
+            thumbnails: Some(vec![
+                serde_json::json!({"url": "https://i.ytimg.com/vi/abc/hq720.jpg"}),
+                serde_json::json!({"url": "https://i.ytimg.com/vi_webp/abc/hq720.webp"}),
+                serde_json::json!({"url": "https://i.ytimg.com/vi/abc/maxresdefault.jpg"}),
+            ]),
+            ..Default::default()
+        };
+        let c = thumbnail_candidates(&v);
+        assert_eq!(c[0], "https://i.ytimg.com/vi/abc/maxresdefault.jpg");
+        assert_eq!(c[1], "https://i.ytimg.com/vi/abc/hq720.jpg");
+        assert_eq!(c.last().unwrap(), "https://i.ytimg.com/vi/abc/hqdefault.jpg");
+        assert!(!c.iter().any(|u| u.ends_with(".webp")));
     }
 
     #[test]

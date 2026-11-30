@@ -3,10 +3,11 @@
 use crate::engine::{self, DlOpts, Engine, Ev, Info, Prefs, TaskCtl, VideoInfo};
 use crate::queue::{self, Action, DState};
 use crate::settings::{self, template_has, template_toggle, Kind, Settings, Template, DEFS};
-use crate::{platform, text, theme, update, App, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
+use crate::history::{self, Entry, Filter, History};
+use crate::{platform, text, theme, update, App, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -114,6 +115,11 @@ struct Shared {
     opts: Mutex<HashMap<i32, DlOpts>>,
     meta: Mutex<HashMap<i32, Meta>>,
     files: Mutex<HashMap<i32, String>>,
+    history: Mutex<History>,
+    hfilter: Mutex<Filter>,
+    hselected: Mutex<std::collections::HashSet<i32>>,
+    hmenu: Mutex<Option<i32>>,
+    thumb_urls: Mutex<HashMap<i32, String>>,
     states: Mutex<HashMap<i32, DState>>,
     order: Mutex<Vec<i32>>,
     infos: Mutex<HashMap<i32, VideoInfo>>,
@@ -715,6 +721,7 @@ fn shortcut_rows(template: &str) -> ModelRc<ShortcutItem> {
 pub fn run(data: PathBuf, native: Option<PathBuf>) {
     let _ = std::fs::create_dir_all(&data);
     let settings = Settings::load(&data);
+    let data_for_history = data.clone();
     let sh: Sh = Arc::new(Shared {
         engine: Engine { data: data.clone(), native },
         data,
@@ -723,6 +730,11 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         opts: Mutex::new(HashMap::new()),
         meta: Mutex::new(HashMap::new()),
         files: Mutex::new(HashMap::new()),
+        history: Mutex::new(History::load(&data_for_history)),
+        hfilter: Mutex::new(Filter { extractor: -1, ..Default::default() }),
+        hselected: Mutex::new(Default::default()),
+        hmenu: Mutex::new(None),
+        thumb_urls: Mutex::new(HashMap::new()),
         states: Mutex::new(HashMap::new()),
         order: Mutex::new(Vec::new()),
         infos: Mutex::new(HashMap::new()),
@@ -753,6 +765,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     wire_prefs(&ui, &sh);
     wire_templates(&ui, &sh);
     wire_playlist(&ui, &sh);
+    wire_history(&ui, &sh);
     wire_confirm(&ui, &sh);
     wire_updates(&ui, &sh);
 
@@ -816,6 +829,7 @@ fn preview(ui: &App, sh: &Sh) {
             drop(n);
             show_page(ui, sh);
         }
+        Ok("history") => ui.invoke_hist_open(),
         Ok("tasks") => {
             let rows = vec![
                 TaskItem { id: 1, title: "Sample running download".into(), uploader: "Some Channel".into(), duration: "3:42".into(), detail: "Downloading · 42.0% · 2.1MiB/s · ETA 00:12".into(), progress: 0.42, state: RUNNING, thumb: Image::default(), has_thumb: false },
@@ -871,6 +885,19 @@ fn wire_navigation(ui: &App, sh: &Sh) {
 
 // ---------------------------------------------------------------- download sheet
 
+/// Tries each candidate until one downloads and decodes. Returns the file and the URL that worked.
+fn fetch_thumb_any(sh: &Shared, urls: &[String]) -> Option<(PathBuf, String)> {
+    for u in urls {
+        if let Some(p) = fetch_thumb(sh, u) {
+            if Image::load_from_path(&p).is_ok() {
+                return Some((p, u.clone()));
+            }
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+    None
+}
+
 fn fetch_thumb(sh: &Shared, url: &str) -> Option<PathBuf> {
     if url.is_empty() {
         return None;
@@ -923,7 +950,7 @@ fn wire_sheet(ui: &App, sh: &Sh) {
             if s.probe_gen.load(Ordering::SeqCst) != gen {
                 return;
             }
-            let thumb = res.as_ref().ok().and_then(|i| fetch_thumb(&s, &i.thumb_url));
+            let thumb = res.as_ref().ok().and_then(|i| fetch_thumb_any(&s, &engine::thumbnail_candidates(&i.video))).map(|(p, _)| p);
             if let Ok(info) = &res {
                 *s.last_info.lock().unwrap() = Some(info.clone());
             }
@@ -1071,22 +1098,20 @@ fn open_playlist(ui: &App, sh: &Sh, url: &str, info: Info) {
     ui.set_pl_selected(0);
     ui.set_page(4);
     // the thumbnails arrive one by one
-    let thumbs: Vec<(usize, String)> = info
+    let thumbs: Vec<(usize, Vec<String>)> = info
         .video
         .entries
         .iter()
         .flatten()
         .enumerate()
-        .filter_map(|(i, v)| {
-            let u = v.get("thumbnails")?.as_array()?.last()?.get("url")?.as_str()?.to_string();
-            Some((i, u))
-        })
+        .map(|(i, v)| (i, engine::thumbnail_candidates_json(v)))
+        .filter(|(_, c)| !c.is_empty())
         .collect();
     *sh.playlist.lock().unwrap() = Some((url.to_string(), info));
     let (weak, s) = (ui.as_weak(), sh.clone());
     std::thread::spawn(move || {
         for (i, u) in thumbs {
-            let Some(path) = fetch_thumb(&s, &u) else { continue };
+            let Some((path, _)) = fetch_thumb_any(&s, &u) else { continue };
             ui_do(&weak, move |ui| {
                 if let Ok(img) = Image::load_from_path(&path) {
                     let m = ui.get_pl_entries();
@@ -1227,7 +1252,7 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>, items: Optio
         _ => vec![0],
     };
     let total = info.as_ref().map(|i| i.count).unwrap_or(jobs.len());
-    let thumb = info.as_ref().and_then(|i| fetch_thumb(sh, &i.thumb_url)).and_then(|p| Image::load_from_path(&p).ok());
+    let thumb = info.as_ref().and_then(|i| fetch_thumb_any(sh, &engine::thumbnail_candidates(&i.video))).and_then(|(p, _)| Image::load_from_path(&p).ok());
     let m = ui.get_tasks();
     let vm = m.as_any().downcast_ref::<VecModel<TaskItem>>().expect("task model");
     for item in jobs.into_iter().rev() {
@@ -1495,7 +1520,11 @@ fn start_prepare(sh: &Sh, weak: &Weak<App>, id: i32) {
         }
         match res {
             Ok(info) => {
-                let thumb = fetch_thumb(&s, &engine::pick_thumbnail(&info));
+                let found = fetch_thumb_any(&s, &engine::thumbnail_candidates(&info));
+                if let Some((_, u)) = &found {
+                    s.thumb_urls.lock().unwrap().insert(id, u.clone());
+                }
+                let thumb = found.map(|(p, _)| p);
                 let title = info.title.clone();
                 let uploader = info.uploader.clone().or(info.channel.clone()).unwrap_or_default();
                 let duration = info.duration.map(|d| engine::clock(d as u64)).unwrap_or_default();
@@ -1544,12 +1573,43 @@ fn start_download(sh: &Sh, weak: &Weak<App>, id: i32) {
     });
 }
 
+/// `insertInfoIntoDownloadHistory`: every file the download produced, unless Incognito is on.
+fn record_history(sh: &Shared, id: i32, opts: &DlOpts) {
+    if sh.settings.lock().unwrap().on("private_mode") {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(&opts.path_file) else { return };
+    let info = sh.infos.lock().unwrap().get(&id).cloned();
+    let mut paths: Vec<&str> = Vec::new();
+    for l in text.lines().filter(|l| !l.trim().is_empty()) {
+        if !paths.contains(&l) {
+            paths.push(l);
+        }
+    }
+    let mut h = sh.history.lock().unwrap();
+    for p in paths {
+        h.add(Entry {
+            id: 0,
+            title: info.as_ref().map(|i| i.title.clone()).unwrap_or_else(|| task_title(sh, id)),
+            author: info.as_ref().and_then(|i| i.uploader.clone().or(i.channel.clone())).unwrap_or_default(),
+            url: info.as_ref().and_then(|i| i.original_url.clone().or(i.webpage_url.clone())).unwrap_or_else(|| opts.url.clone()),
+            thumbnail: sh.thumb_urls.lock().unwrap().get(&id).cloned().or_else(|| info.as_ref().and_then(|i| engine::thumbnail_candidates(i).into_iter().next())).unwrap_or_default(),
+            path: p.to_string(),
+            extractor: info.as_ref().and_then(|i| i.extractor_key.clone()).unwrap_or_else(|| "Unknown".into()),
+        });
+    }
+    h.save(&sh.data);
+}
+
 fn finish_download(sh: &Sh, weak: &Weak<App>, id: i32, ctl: &TaskCtl, opts: &DlOpts, result: Result<(), String>, _x: bool) {
     sh.ctls.lock().unwrap().remove(&id);
     if ctl.cancelled.load(Ordering::SeqCst) {
         return; // cancel_task already moved the state
     }
     let path = std::fs::read_to_string(&opts.path_file).ok().and_then(|t| t.lines().last().map(String::from));
+    if result.is_ok() {
+        record_history(sh, id, opts);
+    }
     let st = match result {
         Ok(()) => DState::Completed { path },
         Err(e) => DState::Error { action: Action::Download, message: e },
@@ -1575,6 +1635,291 @@ fn restart_task(sh: &Sh, weak: &Weak<App>, id: i32) {
     if let Some(next) = cur.as_ref().and_then(queue::restart_to) {
         set_state(sh, weak, id, next);
     }
+}
+
+fn file_len(p: &str) -> u64 {
+    std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Rebuilds the history page from the stored list, the filters and the selection.
+fn refresh_history(ui: &App, sh: &Sh) {
+    let f = sh.hfilter.lock().unwrap().clone();
+    let sel = sh.hselected.lock().unwrap().clone();
+    let (rows, total, extractors, thumbs) = {
+        let h = sh.history.lock().unwrap();
+        let visible = h.visible(&f);
+        let rows: Vec<HistoryRow> = visible
+            .iter()
+            .map(|e| {
+                let size = file_len(&e.path);
+                HistoryRow {
+                    id: e.id,
+                    title: e.title.clone().into(),
+                    author: e.author.clone().into(),
+                    size: history::file_size_text(size).into(),
+                    available: size != 0,
+                    is_audio: history::is_audio_cover(&e.path),
+                    thumb: Image::default(),
+                    has_thumb: false,
+                    selected: sel.contains(&e.id),
+                }
+            })
+            .collect();
+        let thumbs: Vec<(i32, String)> = visible.iter().filter(|e| !e.thumbnail.is_empty()).map(|e| (e.id, e.thumbnail.clone())).collect();
+        (rows, h.items.len(), h.extractors(&f), thumbs)
+    };
+    let selected = rows.iter().filter(|r| r.selected).count();
+    let videos = rows.iter().filter(|r| r.selected && !r.is_audio).count();
+    ui.set_hist_total(total as i32);
+    ui.set_hist_rows(model(rows));
+    ui.set_hist_extractors(model(extractors.into_iter().map(SharedString::from).collect()));
+    ui.set_hist_active(f.extractor);
+    ui.set_hist_audio(f.audio);
+    ui.set_hist_video(f.video);
+    ui.set_hist_selected(selected as i32);
+    ui.set_hist_count_text(format!("{videos} video(s), {} audio file(s)", selected - videos).into());
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    std::thread::spawn(move || {
+        for (id, url) in thumbs {
+            let Some(p) = fetch_thumb(&s, &url) else { continue };
+            ui_do(&weak, move |ui| {
+                if let Ok(img) = Image::load_from_path(&p) {
+                    let m = ui.get_hist_rows();
+                    for i in 0..m.row_count() {
+                        if let Some(mut r) = m.row_data(i) {
+                            if r.id == id {
+                                r.thumb = img.clone();
+                                r.has_thumb = true;
+                                m.set_row_data(i, r);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+fn hist_entry(sh: &Shared, id: i32) -> Option<Entry> {
+    sh.history.lock().unwrap().items.iter().find(|e| e.id == id).cloned()
+}
+
+fn wire_history(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_open(move || {
+        let ui = weak.unwrap();
+        *s.hfilter.lock().unwrap() = Filter { extractor: -1, ..Default::default() };
+        s.hselected.lock().unwrap().clear();
+        ui.set_hist_select(false);
+        ui.set_hist_searching(false);
+        ui.set_hist_search("".into());
+        refresh_history(&ui, &s);
+        ui.set_page(5);
+    });
+    let weak = ui.as_weak();
+    ui.on_hist_close(move || weak.unwrap().set_page(0));
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_search_toggle(move || {
+        let ui = weak.unwrap();
+        let on = !ui.get_hist_searching();
+        ui.set_hist_searching(on);
+        ui.set_hist_search("".into());
+        {
+            let mut f = s.hfilter.lock().unwrap();
+            f.searching = on;
+            f.search.clear();
+        }
+        refresh_history(&ui, &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_search_edited(move || {
+        let ui = weak.unwrap();
+        s.hfilter.lock().unwrap().search = ui.get_hist_search().to_string();
+        refresh_history(&ui, &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_filter_audio(move || {
+        let mut f = s.hfilter.lock().unwrap();
+        // clickAudioFilter: turning audio on turns video off
+        f.audio = !f.audio;
+        if f.audio {
+            f.video = false;
+        }
+        drop(f);
+        refresh_history(&weak.unwrap(), &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_filter_video(move || {
+        let mut f = s.hfilter.lock().unwrap();
+        f.video = !f.video;
+        if f.video {
+            f.audio = false;
+        }
+        drop(f);
+        refresh_history(&weak.unwrap(), &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_filter_ex(move |i| {
+        let mut f = s.hfilter.lock().unwrap();
+        f.extractor = if f.extractor == i { -1 } else { i };
+        drop(f);
+        refresh_history(&weak.unwrap(), &s);
+    });
+
+    // tap opens the file (or toggles in multiselect); long press / right click starts multiselect
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_click(move |id| {
+        let ui = weak.unwrap();
+        if ui.get_hist_select() {
+            let mut sel = s.hselected.lock().unwrap();
+            if !sel.remove(&id) {
+                sel.insert(id);
+            }
+            drop(sel);
+            refresh_history(&ui, &s);
+        } else if let Some(e) = hist_entry(&s, id) {
+            if let Err(_) = platform::open_file(Path::new(&e.path)) {
+                toast(&ui, "This file is no longer available");
+            }
+        }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_long(move |id| {
+        let ui = weak.unwrap();
+        if id < 0 {
+            // back out of multiselect
+            ui.set_hist_select(false);
+            s.hselected.lock().unwrap().clear();
+        } else {
+            ui.set_hist_select(true);
+            s.hselected.lock().unwrap().insert(id);
+        }
+        refresh_history(&ui, &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_select_all(move || {
+        let ui = weak.unwrap();
+        let f = s.hfilter.lock().unwrap().clone();
+        let ids: Vec<i32> = s.history.lock().unwrap().visible(&f).iter().map(|e| e.id).collect();
+        let mut sel = s.hselected.lock().unwrap();
+        if sel.len() == ids.len() && !ids.is_empty() {
+            sel.clear();
+        } else {
+            sel.extend(ids);
+        }
+        drop(sel);
+        refresh_history(&ui, &s);
+    });
+
+    // the detail drawer
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_more(move |id| {
+        let ui = weak.unwrap();
+        if let Some(e) = hist_entry(&s, id) {
+            *s.hmenu.lock().unwrap() = Some(id);
+            ui.set_hist_d_title(e.title.into());
+            ui.set_hist_d_author(e.author.into());
+            ui.set_hist_d_url(e.url.into());
+            ui.set_hist_d_available(file_len(&e.path) != 0);
+            ui.set_hist_detail_open(true);
+        }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_drawer_copy(move || {
+        let ui = weak.unwrap();
+        if let Some(e) = s.hmenu.lock().unwrap().and_then(|id| hist_entry(&s, id)) {
+            platform::copy_text(&e.url);
+            toast(&ui, "Link copied to clipboard");
+        }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_drawer_open(move || {
+        let ui = weak.unwrap();
+        ui.set_hist_detail_open(false);
+        if let Some(e) = s.hmenu.lock().unwrap().and_then(|id| hist_entry(&s, id)) {
+            platform::open_url(&e.url);
+        }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_drawer_share(move || {
+        let ui = weak.unwrap();
+        if let Some(e) = s.hmenu.lock().unwrap().and_then(|id| hist_entry(&s, id)) {
+            let _ = platform::share_file(Path::new(&e.path));
+        }
+        let _ = ui;
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_drawer_redownload(move || {
+        let ui = weak.unwrap();
+        ui.set_hist_detail_open(false);
+        if let Some(e) = s.hmenu.lock().unwrap().and_then(|id| hist_entry(&s, id)) {
+            ui.set_page(0);
+            ui.set_url(e.url.clone().into());
+            ui.invoke_open_sheet(e.url.into());
+        }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_drawer_remove(move || {
+        let ui = weak.unwrap();
+        ui.set_hist_detail_open(false);
+        if let Some(e) = s.hmenu.lock().unwrap().and_then(|id| hist_entry(&s, id)) {
+            *s.hselected.lock().unwrap() = [e.id].into_iter().collect();
+            ui.set_hist_remove_body(format!("Remove \"{}\" from your download history for good?", e.title).into());
+            ui.set_hist_delete_file(false);
+            ui.set_hist_remove_open(true);
+        }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_delete_selected(move || {
+        let ui = weak.unwrap();
+        let n = s.hselected.lock().unwrap().len();
+        ui.set_hist_remove_body(format!("Remove {n} item(s) from your download history for good?").into());
+        ui.set_hist_delete_file(false);
+        ui.set_hist_remove_open(true);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_remove_confirm(move || {
+        let ui = weak.unwrap();
+        ui.set_hist_remove_open(false);
+        let ids: Vec<i32> = s.hselected.lock().unwrap().iter().copied().collect();
+        {
+            let mut h = s.history.lock().unwrap();
+            h.remove(&ids, ui.get_hist_delete_file());
+            h.save(&s.data);
+        }
+        s.hselected.lock().unwrap().clear();
+        ui.set_hist_select(false);
+        refresh_history(&ui, &s);
+    });
+
+    // export to the clipboard, import from it
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_export(move || {
+        let ui = weak.unwrap();
+        let f = s.hfilter.lock().unwrap().clone();
+        let sel = s.hselected.lock().unwrap().clone();
+        let h = s.history.lock().unwrap();
+        let list: Vec<&Entry> = if sel.is_empty() { h.visible(&f) } else { h.visible(&f).into_iter().filter(|e| sel.contains(&e.id)).collect() };
+        platform::copy_text(&History::export(&list));
+        toast(&ui, &format!("Exported {} item(s)", list.len()));
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_import(move || {
+        let ui = weak.unwrap();
+        let Some(text) = platform::paste_text() else {
+            toast(&ui, "Nothing to import on the clipboard");
+            return;
+        };
+        let n = {
+            let mut h = s.history.lock().unwrap();
+            let n = h.import(&text);
+            h.save(&s.data);
+            n
+        };
+        refresh_history(&ui, &s);
+        toast(&ui, &format!("Imported {n} item(s) to download history"));
+    });
 }
 
 fn wire_tasks(ui: &App, sh: &Sh) {

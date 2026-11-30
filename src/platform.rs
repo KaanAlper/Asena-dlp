@@ -195,6 +195,28 @@ mod imp {
         });
     }
 
+    /// The clipboard's text (Seal's `matchUrlFromClipboard` reads it for Paste).
+    pub fn paste_text() -> Option<String> {
+        with_env(|env, act| {
+            let svc = jstr(env, "clipboard")?;
+            let cm = env
+                .call_method(act, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&svc)])?
+                .l()?;
+            let clip = env.call_method(&cm, "getPrimaryClip", "()Landroid/content/ClipData;", &[])?.l()?;
+            if clip.is_null() {
+                return Ok(None);
+            }
+            let item = env.call_method(&clip, "getItemAt", "(I)Landroid/content/ClipData$Item;", &[JValue::Int(0)])?.l()?;
+            let cs = env.call_method(&item, "getText", "()Ljava/lang/CharSequence;", &[])?.l()?;
+            if cs.is_null() {
+                return Ok(None);
+            }
+            let s = env.call_method(&cs, "toString", "()Ljava/lang/String;", &[])?.l()?;
+            Ok(Some(rust_string(env, s)?))
+        })
+        .flatten()
+    }
+
     pub fn copy_text(text: &str) {
         with_env(|env, act| {
             let svc = jstr(env, "clipboard")?;
@@ -334,6 +356,43 @@ mod imp {
         });
     }
 
+    /// `FileUtil.createIntentForSharingFile` + the chooser.
+    pub fn share_file(path: &Path) -> Result<(), String> {
+        with_env(|env, act| {
+            let pkg = package_name(env, act)?;
+            let authority = jstr(env, &format!("{pkg}.fileprovider"))?;
+            let p = jstr(env, &path.to_string_lossy())?;
+            let file = env.new_object("java/io/File", "(Ljava/lang/String;)V", &[JValue::Object(&p)])?;
+            let fp = app_class(env, act, "androidx.core.content.FileProvider")?;
+            let uri = env
+                .call_static_method(
+                    fp,
+                    "getUriForFile",
+                    "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
+                    &[JValue::Object(act), JValue::Object(&authority), JValue::Object(&file)],
+                )?
+                .l()?;
+            let action = jstr(env, "android.intent.action.SEND")?;
+            let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::Object(&action)])?;
+            let mime = jstr(env, mime_for(path))?;
+            env.call_method(&intent, "setType", "(Ljava/lang/String;)Landroid/content/Intent;", &[JValue::Object(&mime)])?;
+            let key = jstr(env, "android.intent.extra.STREAM")?;
+            env.call_method(&intent, "putExtra", "(Ljava/lang/String;Landroid/os/Parcelable;)Landroid/content/Intent;", &[JValue::Object(&key), JValue::Object(&uri)])?;
+            env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(GRANT_READ)])?;
+            let title = jstr(env, "Share")?;
+            let chooser = env
+                .call_static_method(
+                    "android/content/Intent",
+                    "createChooser",
+                    "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;",
+                    &[JValue::Object(&intent), JValue::Object(&title)],
+                )?
+                .l()?;
+            start(env, act, &chooser, NEW_TASK)
+        })
+        .ok_or_else(|| "Could not open the share sheet".to_string())
+    }
+
     pub fn open_file(path: &Path) -> Result<(), String> {
         with_env(|env, act| view_file(env, act, path)).ok_or_else(|| "No app can open this file".to_string())
     }
@@ -389,6 +448,10 @@ mod imp {
     pub fn open_url(url: &str) {
         let _ = Command::new("xdg-open").arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     }
+    pub fn share_file(path: &Path) -> Result<(), String> {
+        // no share sheet on the desktop: show the file's folder
+        open_file(path.parent().unwrap_or(path))
+    }
     pub fn open_file(path: &Path) -> Result<(), String> {
         Command::new("xdg-open")
             .arg(path)
@@ -397,6 +460,10 @@ mod imp {
             .spawn()
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+    pub fn paste_text() -> Option<String> {
+        let out = Command::new("wl-paste").arg("--no-newline").output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     }
     pub fn copy_text(text: &str) {
         use std::io::Write;

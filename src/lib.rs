@@ -10,6 +10,7 @@ pub mod update;
 pub mod theme;
 pub mod text;
 pub mod queue;
+pub mod history;
 
 mod icons {
     include!(concat!(env!("OUT_DIR"), "/icons.rs"));
