@@ -1,6 +1,7 @@
 //! Wires the Slint UI to the engine, the settings and the updater.
 
-use crate::engine::{self, DlOpts, Engine, Ev, Info, Prefs, TaskCtl};
+use crate::engine::{self, DlOpts, Engine, Ev, Info, Prefs, TaskCtl, VideoInfo};
+use crate::queue::{self, Action, DState};
 use crate::settings::{self, template_has, template_toggle, Kind, Settings, Template, DEFS};
 use crate::{platform, text, theme, update, App, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
@@ -10,10 +11,13 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+// the numbers the UI uses for a task's state
 const RUNNING: i32 = 0;
 const DONE: i32 = 1;
 const FAILED: i32 = 2;
 const CANCELED: i32 = 3;
+const ENQUEUED: i32 = 4;
+const FETCHING: i32 = 5;
 
 /// (group, label, flag, what it does): rows of the template editor. A tick means the template has the flag.
 /// The explanations follow yt-dlp's own help text and source.
@@ -110,6 +114,9 @@ struct Shared {
     opts: Mutex<HashMap<i32, DlOpts>>,
     meta: Mutex<HashMap<i32, Meta>>,
     files: Mutex<HashMap<i32, String>>,
+    states: Mutex<HashMap<i32, DState>>,
+    order: Mutex<Vec<i32>>,
+    infos: Mutex<HashMap<i32, VideoInfo>>,
     next_id: AtomicI32,
     probe_gen: AtomicU32,
     playlist: Mutex<Option<(String, Info)>>,
@@ -716,6 +723,9 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         opts: Mutex::new(HashMap::new()),
         meta: Mutex::new(HashMap::new()),
         files: Mutex::new(HashMap::new()),
+        states: Mutex::new(HashMap::new()),
+        order: Mutex::new(Vec::new()),
+        infos: Mutex::new(HashMap::new()),
         next_id: AtomicI32::new(1),
         probe_gen: AtomicU32::new(0),
         playlist: Mutex::new(None),
@@ -734,6 +744,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     ui.set_tasks(model::<TaskItem>(vec![]));
     ui.set_templates(model::<TemplateItem>(vec![]));
 
+    restore_backup(&ui, &sh);
     wire_theme(&ui, &sh);
     wire_navigation(&ui, &sh);
     wire_sheet(&ui, &sh);
@@ -1238,94 +1249,293 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>, items: Optio
                 title: title.into(),
                 uploader: uploader.into(),
                 duration: if item == 0 { info.as_ref().map(|i| i.duration.clone()).unwrap_or_default() } else { String::new() }.into(),
-                detail: "Starting…".into(),
+                detail: "Enqueued".into(),
                 progress: 0.0,
-                state: RUNNING,
+                state: ENQUEUED,
                 has_thumb: thumb.is_some(),
                 thumb: thumb.clone().unwrap_or_default(),
             },
         );
-        spawn_download(sh, ui.as_weak(), id);
+        sh.states.lock().unwrap().insert(id, DState::Idle);
+        sh.order.lock().unwrap().push(id);
     }
     ui.set_url("".into());
     ui.set_toast("".into());
+    save_backup(sh, ui);
+    pump(sh, &ui.as_weak());
 }
 
-fn spawn_download(sh: &Sh, weak: Weak<App>, id: i32) {
-    let Some(opts) = sh.opts.lock().unwrap().get(&id).cloned() else { return };
+/// How a download state looks in the list: (UI state, text under the card, progress).
+fn row_for(st: &DState) -> (i32, String, f32) {
+    match st {
+        DState::Idle | DState::ReadyWithInfo => (ENQUEUED, "Enqueued".into(), 0.0),
+        DState::FetchingInfo => (FETCHING, "Fetching video info".into(), 0.0),
+        DState::Running { progress, text } => (RUNNING, if text.is_empty() { "Downloading".into() } else { text.clone() }, progress.max(0.0)),
+        DState::Canceled { progress, .. } => (CANCELED, "Canceled".into(), progress.unwrap_or(0.0).max(0.0)),
+        DState::Error { message, .. } => (FAILED, message.clone(), 0.0),
+        DState::Completed { .. } => (DONE, "Finished".into(), 1.0),
+    }
+}
+
+/// Everything about an unfinished task that survives a restart (Seal's `encodeTaskListBackup`).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Backup {
+    id: i32,
+    state: DState,
+    opts: DlOpts,
+    url: String,
+    title: String,
+    uploader: String,
+    duration: String,
+    info: Option<VideoInfo>,
+}
+
+fn save_backup(sh: &Shared, ui: &App) {
+    let m = ui.get_tasks();
+    let rows: Vec<TaskItem> = (0..m.row_count()).filter_map(|i| m.row_data(i)).collect();
+    let order = sh.order.lock().unwrap().clone();
+    let states = sh.states.lock().unwrap();
+    let opts = sh.opts.lock().unwrap();
+    let meta = sh.meta.lock().unwrap();
+    let infos = sh.infos.lock().unwrap();
+    let mut out = Vec::new();
+    for id in order {
+        let (Some(state), Some(o)) = (states.get(&id), opts.get(&id)) else { continue };
+        if matches!(state, DState::Completed { .. }) {
+            continue;
+        }
+        let row = rows.iter().find(|t| t.id == id);
+        let mt = meta.get(&id).cloned().unwrap_or_default();
+        out.push(Backup {
+            id,
+            state: state.clone(),
+            opts: o.clone(),
+            url: mt.url,
+            title: row.map(|t| t.title.to_string()).unwrap_or(mt.title),
+            uploader: row.map(|t| t.uploader.to_string()).unwrap_or(mt.uploader),
+            duration: row.map(|t| t.duration.to_string()).unwrap_or_default(),
+            info: infos.get(&id).cloned(),
+        });
+    }
+    if let Ok(j) = serde_json::to_string(&out) {
+        let _ = std::fs::write(sh.data.join("tasks.json"), j);
+    }
+}
+
+/// `enqueueFromBackup`: unfinished tasks come back as canceled, ready to be resumed.
+fn restore_backup(ui: &App, sh: &Sh) {
+    let Ok(text) = std::fs::read_to_string(sh.data.join("tasks.json")) else { return };
+    let Ok(list) = serde_json::from_str::<Vec<Backup>>(&text) else { return };
+    let m = ui.get_tasks();
+    let Some(vm) = m.as_any().downcast_ref::<VecModel<TaskItem>>() else { return };
+    for b in list {
+        let st = queue::from_backup(&b.state);
+        let (ui_state, detail, progress) = row_for(&st);
+        sh.next_id.fetch_max(b.id + 1, Ordering::SeqCst);
+        sh.order.lock().unwrap().push(b.id);
+        sh.states.lock().unwrap().insert(b.id, st);
+        sh.opts.lock().unwrap().insert(b.id, b.opts);
+        sh.meta.lock().unwrap().insert(b.id, Meta { url: b.url, title: b.title.clone(), uploader: b.uploader.clone() });
+        if let Some(i) = b.info {
+            sh.infos.lock().unwrap().insert(b.id, i);
+        }
+        vm.push(TaskItem {
+            id: b.id,
+            title: b.title.into(),
+            uploader: b.uploader.into(),
+            duration: b.duration.into(),
+            detail: detail.into(),
+            progress,
+            state: ui_state,
+            thumb: Image::default(),
+            has_thumb: false,
+        });
+    }
+}
+
+/// Moves a task to a new state, shows it, saves the backup and lets the queue look for more work.
+fn set_state(sh: &Sh, weak: &Weak<App>, id: i32, st: DState) {
+    sh.states.lock().unwrap().insert(id, st.clone());
+    let (ui_state, detail, progress) = row_for(&st);
+    if let DState::Completed { path: Some(p) } = &st {
+        sh.files.lock().unwrap().insert(id, p.clone());
+    }
+    let s = sh.clone();
+    let w = weak.clone();
+    ui_do(weak, move |ui| {
+        with_task(ui, id, |t| {
+            t.state = ui_state;
+            t.detail = detail.into();
+            t.progress = progress;
+        });
+        save_backup(&s, ui);
+        pump(&s, &w);
+    });
+}
+
+/// `doYourWork`: start what the queue rules allow. Runs on the UI thread.
+fn pump(sh: &Sh, weak: &Weak<App>) {
+    loop {
+        let next = {
+            let order = sh.order.lock().unwrap();
+            let states = sh.states.lock().unwrap();
+            let view: Vec<(i32, &DState)> = order.iter().filter_map(|id| states.get(id).map(|s| (*id, s))).collect();
+            queue::next_to_work(&view)
+        };
+        let Some((id, step)) = next else { return };
+        match step {
+            queue::Step::Prepare => start_prepare(sh, weak, id),
+            queue::Step::Download => start_download(sh, weak, id),
+        }
+    }
+}
+
+fn new_ctl(sh: &Sh, id: i32) -> Arc<TaskCtl> {
     let ctl = Arc::new(TaskCtl::default());
     sh.ctls.lock().unwrap().insert(id, ctl.clone());
-    let sh = sh.clone();
+    ctl
+}
+
+fn progress_events(weak: &Weak<App>, sh: &Sh, id: i32) -> impl FnMut(Ev) {
+    let (w, s) = (weak.clone(), sh.clone());
+    let mut stage = String::from("Downloading");
+    let mut last = -1.0f32;
+    move |ev| match ev {
+        Ev::Stage(t) => {
+            stage = t.clone();
+            s.states.lock().unwrap().insert(id, DState::Running { progress: last.max(0.0), text: t.clone() });
+            ui_do(&w, move |ui| with_task(ui, id, |r| r.detail = t.into()));
+        }
+        Ev::Progress { pct, speed, eta } => {
+            if (pct - last).abs() < 0.004 && pct < 1.0 {
+                return;
+            }
+            last = pct;
+            let text = format!("{stage} · {:.1}% · {speed} · ETA {eta}", pct * 100.0);
+            s.states.lock().unwrap().insert(id, DState::Running { progress: pct, text: text.clone() });
+            ui_do(&w, move |ui| {
+                with_task(ui, id, |r| {
+                    r.progress = pct;
+                    r.detail = text.into();
+                })
+            });
+        }
+    }
+}
+
+/// `Task.prepare`: a custom command runs right away, anything else first reads the link's info.
+fn start_prepare(sh: &Sh, weak: &Weak<App>, id: i32) {
+    let Some(opts) = sh.opts.lock().unwrap().get(&id).cloned() else { return };
+    let ctl = new_ctl(sh, id);
+    if opts.custom.is_some() {
+        sh.states.lock().unwrap().insert(id, DState::Running { progress: 0.0, text: String::new() });
+        let (s, w) = (sh.clone(), weak.clone());
+        // the state change is shown without calling pump again: we are inside it
+        if let Some(ui) = weak.upgrade() {
+            with_task(&ui, id, |t| t.state = RUNNING);
+        }
+        std::thread::spawn(move || {
+            let result = s.engine.download(&opts, None, &ctl, progress_events(&w, &s, id));
+            finish_download(&s, &w, id, &ctl, &opts, result, false);
+        });
+        return;
+    }
+    sh.states.lock().unwrap().insert(id, DState::FetchingInfo);
+    if let Some(ui) = weak.upgrade() {
+        with_task(&ui, id, |t| {
+            t.state = FETCHING;
+            t.detail = "Fetching video info".into();
+        });
+    }
+    let (s, w) = (sh.clone(), weak.clone());
     std::thread::spawn(move || {
-        // A task started without the sheet has no title yet: read the link first.
-        let needs_info = sh.meta.lock().unwrap().get(&id).map(|m| m.title.is_empty()).unwrap_or(false);
-        if needs_info {
-            if let Ok(info) = sh.engine.probe(&opts.url, &opts.prefs) {
-                let thumb = fetch_thumb(&sh, &info.thumb_url);
-                if let Some(m) = sh.meta.lock().unwrap().get_mut(&id) {
-                    m.title = info.title.clone();
-                    m.uploader = info.uploader.clone();
+        let idx = (opts.playlist_item > 0).then_some(opts.playlist_item);
+        let res = s.engine.video_info(&opts.url, &opts.prefs, idx);
+        if ctl.cancelled.load(Ordering::SeqCst) {
+            return; // cancel_task already moved the state
+        }
+        match res {
+            Ok(info) => {
+                let thumb = fetch_thumb(&s, &engine::pick_thumbnail(&info));
+                let title = info.title.clone();
+                let uploader = info.uploader.clone().or(info.channel.clone()).unwrap_or_default();
+                let duration = info.duration.map(|d| engine::clock(d as u64)).unwrap_or_default();
+                s.infos.lock().unwrap().insert(id, info);
+                if let Some(m) = s.meta.lock().unwrap().get_mut(&id) {
+                    m.title = title.clone();
+                    m.uploader = uploader.clone();
                 }
-                ui_do(&weak, move |ui| {
+                let (s2, w2) = (s.clone(), w.clone());
+                ui_do(&w, move |ui| {
                     with_task(ui, id, |t| {
-                        t.title = info.title.into();
-                        t.uploader = info.uploader.into();
-                        t.duration = info.duration.into();
+                        t.title = title.into();
+                        t.uploader = uploader.into();
+                        t.duration = duration.into();
                         if let Some(img) = thumb.and_then(|p| Image::load_from_path(&p).ok()) {
                             t.thumb = img;
                             t.has_thumb = true;
                         }
-                    })
+                    });
+                    s2.states.lock().unwrap().insert(id, DState::ReadyWithInfo);
+                    save_backup(&s2, ui);
+                    pump(&s2, &w2);
                 });
             }
+            Err(e) => set_state(&s, &w, id, DState::Error { action: Action::FetchInfo, message: e }),
         }
-        let mut stage = String::from("Downloading");
-        let mut last = -1.0f32;
-        let w = weak.clone();
-        let result = sh.engine.download(&opts, &ctl, |ev| match ev {
-            Ev::Stage(s) => {
-                stage = s.clone();
-                ui_do(&w, move |ui| with_task(ui, id, |t| t.detail = s.into()));
-            }
-            Ev::Progress { pct, speed, eta } => {
-                if (pct - last).abs() < 0.004 && pct < 1.0 {
-                    return;
-                }
-                last = pct;
-                let detail = format!("{stage} · {:.1}% · {speed} · ETA {eta}", pct * 100.0);
-                ui_do(&w, move |ui| {
-                    with_task(ui, id, |t| {
-                        t.progress = pct;
-                        t.detail = detail.into();
-                    })
-                });
-            }
-        });
-        sh.ctls.lock().unwrap().remove(&id);
-        if let Ok(text) = std::fs::read_to_string(&opts.path_file) {
-            if let Some(p) = text.lines().last() {
-                sh.files.lock().unwrap().insert(id, p.to_string());
-            }
-        }
-        let canceled = ctl.cancelled.load(Ordering::SeqCst);
-        ui_do(&weak, move |ui| {
-            with_task(ui, id, |t| match &result {
-                Ok(()) => {
-                    t.state = DONE;
-                    t.progress = 1.0;
-                    t.detail = "Finished".into();
-                }
-                Err(_) if canceled => {
-                    t.state = CANCELED;
-                    t.detail = "Canceled".into();
-                }
-                Err(e) => {
-                    t.state = FAILED;
-                    t.detail = e.clone().into();
-                }
-            })
-        });
     });
+}
+
+/// `Task.download`.
+fn start_download(sh: &Sh, weak: &Weak<App>, id: i32) {
+    let Some(opts) = sh.opts.lock().unwrap().get(&id).cloned() else { return };
+    let info = sh.infos.lock().unwrap().get(&id).cloned();
+    let ctl = new_ctl(sh, id);
+    sh.states.lock().unwrap().insert(id, DState::Running { progress: 0.0, text: String::new() });
+    if let Some(ui) = weak.upgrade() {
+        with_task(&ui, id, |t| {
+            t.state = RUNNING;
+            t.detail = "Downloading".into();
+        });
+    }
+    let (s, w) = (sh.clone(), weak.clone());
+    std::thread::spawn(move || {
+        let result = s.engine.download(&opts, info.as_ref(), &ctl, progress_events(&w, &s, id));
+        finish_download(&s, &w, id, &ctl, &opts, result, false);
+    });
+}
+
+fn finish_download(sh: &Sh, weak: &Weak<App>, id: i32, ctl: &TaskCtl, opts: &DlOpts, result: Result<(), String>, _x: bool) {
+    sh.ctls.lock().unwrap().remove(&id);
+    if ctl.cancelled.load(Ordering::SeqCst) {
+        return; // cancel_task already moved the state
+    }
+    let path = std::fs::read_to_string(&opts.path_file).ok().and_then(|t| t.lines().last().map(String::from));
+    let st = match result {
+        Ok(()) => DState::Completed { path },
+        Err(e) => DState::Error { action: Action::Download, message: e },
+    };
+    set_state(sh, weak, id, st);
+}
+
+/// `cancelImpl`
+fn cancel_task(sh: &Sh, weak: &Weak<App>, id: i32) {
+    let cur = sh.states.lock().unwrap().get(&id).cloned();
+    let Some(next) = cur.as_ref().and_then(queue::cancel_to) else { return };
+    if cur.as_ref().map(|c| c.is_working()).unwrap_or(false) {
+        if let Some(c) = sh.ctls.lock().unwrap().get(&id) {
+            c.cancel();
+        }
+    }
+    set_state(sh, weak, id, next);
+}
+
+/// `restartImpl`
+fn restart_task(sh: &Sh, weak: &Weak<App>, id: i32) {
+    let cur = sh.states.lock().unwrap().get(&id).cloned();
+    if let Some(next) = cur.as_ref().and_then(queue::restart_to) {
+        set_state(sh, weak, id, next);
+    }
 }
 
 fn wire_tasks(ui: &App, sh: &Sh) {
@@ -1350,19 +1560,8 @@ fn wire_tasks(ui: &App, sh: &Sh) {
         ui.set_menu_task(-1);
         let meta = s.meta.lock().unwrap().get(&id).cloned().unwrap_or_default();
         match action {
-            0 => {
-                if let Some(c) = s.ctls.lock().unwrap().get(&id) {
-                    c.cancel();
-                }
-            }
-            1 => {
-                with_task(&ui, id, |t| {
-                    t.state = RUNNING;
-                    t.progress = 0.0;
-                    t.detail = "Starting…".into();
-                });
-                spawn_download(&s, ui.as_weak(), id);
-            }
+            0 => cancel_task(&s, &ui.as_weak(), id),
+            1 => restart_task(&s, &ui.as_weak(), id),
             2 => {
                 let file = s.files.lock().unwrap().get(&id).cloned();
                 match file.map(|f| platform::open_file(std::path::Path::new(&f))) {
@@ -1377,9 +1576,12 @@ fn wire_tasks(ui: &App, sh: &Sh) {
             }
             4 => platform::open_url(&meta.url),
             _ => {
-                if let Some(c) = s.ctls.lock().unwrap().get(&id) {
-                    c.cancel();
+                if s.states.lock().unwrap().get(&id).map(|st| st.is_working()).unwrap_or(false) {
+                    cancel_task(&s, &ui.as_weak(), id);
                 }
+                s.states.lock().unwrap().remove(&id);
+                s.order.lock().unwrap().retain(|t| *t != id);
+                s.infos.lock().unwrap().remove(&id);
                 let m = ui.get_tasks();
                 if let Some(vm) = m.as_any().downcast_ref::<VecModel<TaskItem>>() {
                     if let Some(i) = (0..vm.row_count()).find(|&i| vm.row_data(i).map(|t| t.id == id).unwrap_or(false)) {
@@ -1388,6 +1590,7 @@ fn wire_tasks(ui: &App, sh: &Sh) {
                 }
                 s.opts.lock().unwrap().remove(&id);
                 s.meta.lock().unwrap().remove(&id);
+                save_backup(&s, &ui);
             }
         }
     });
@@ -2064,7 +2267,18 @@ fn bootstrap(weak: Weak<App>, sh: Sh) {
     match sh.engine.ytdlp_version() {
         Some(v) => {
             *sh.ytdlp_version.lock().unwrap() = v;
-            ui_do(&weak, |ui| ui.set_engine_ready(true));
+            let (w2, s2) = (weak.clone(), sh.clone());
+            ui_do(&weak, move |ui| {
+                ui.set_engine_ready(true);
+                // debug only: ASENA_AUTODL=<link>[,<link>...] starts those downloads once the engine is ready
+                #[cfg(debug_assertions)]
+                if let Ok(list) = std::env::var("ASENA_AUTODL") {
+                    for u in list.split(',') {
+                        begin_download(ui, &s2, u.trim(), None, None);
+                    }
+                }
+                let _ = &w2;
+            });
         }
         None => {
             status("The engine would not start. On desktop this needs python3 on PATH.");

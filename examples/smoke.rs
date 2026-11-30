@@ -21,10 +21,10 @@ fn main() {
     let info = engine.probe(&url, &prefs).expect("probe");
     println!("probe: {:?} by {:?} ({}) playlist={}", info.title, info.uploader, info.duration, info.is_playlist);
     let o = DlOpts { url, prefs, path_file: data.join("last.txt").to_string_lossy().into_owned(), ..Default::default() };
-    let v = engine.video_info(&o.url, &o.prefs).expect("video_info");
+    let v = engine.video_info(&o.url, &o.prefs, None).expect("video_info");
     println!("args: {:?}", build_download_args(&o, &v, None).unwrap());
     let ctl = TaskCtl::default();
-    let r = engine.download(&o, &ctl, |e| match e {
+    let r = engine.download(&o, None, &ctl, |e| match e {
         Ev::Progress { pct, speed, eta } => println!("  {:5.1}% {speed} ETA {eta}", pct * 100.0),
         Ev::Stage(s) => println!("  [{s}]"),
     });

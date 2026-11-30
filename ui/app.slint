@@ -27,7 +27,7 @@ component VideoCard inherits Rectangle {
                 border-radius: Theme.r-chip / 2;
                 state-text := Text {
                     x: 4px;
-                    text: task.state == 0 ? "Downloading" : task.state == 1 ? "Downloaded" : task.state == 2 ? "Error" : "Canceled";
+                    text: task.state == 0 ? "Downloading" : task.state == 1 ? "Downloaded" : task.state == 2 ? "Error" : task.state == 3 ? "Canceled" : task.state == 4 ? "Enqueued" : "Fetching video info";
                     color: #ffffff;
                     font-size: 11px;
                     vertical-alignment: center;
@@ -43,7 +43,7 @@ component VideoCard inherits Rectangle {
                 border-radius: 32px;
                 background: Theme.action-bg;
                 Image {
-                    source: task.state == 0 ? @image-url("icons/m/outlined_cancel.svg") : task.state == 1 ? @image-url("icons/m/round_play_arrow.svg") : task.state == 2 ? @image-url("icons/m/round_restart_alt.svg") : @image-url("icons/m/round_download.svg");
+                    source: (task.state == 0 || task.state == 4 || task.state == 5) ? @image-url("icons/m/outlined_cancel.svg") : task.state == 1 ? @image-url("icons/m/round_play_arrow.svg") : task.state == 2 ? @image-url("icons/m/round_restart_alt.svg") : @image-url("icons/m/round_download.svg");
                     colorize: Theme.action-fg;
                     width: 36px;
                     height: 36px;
@@ -464,11 +464,11 @@ export component App inherits Window {
                         spacing: 0px;
                         for t in root.tasks: VerticalLayout {
                             padding-bottom: shown ? 12px : 0px;
-                            property <bool> shown: root.filter == 0 || (root.filter == 1 && t.state == 0) || (root.filter == 2 && (t.state == 2 || t.state == 3)) || (root.filter == 3 && t.state == 1);
+                            property <bool> shown: root.filter == 0 || (root.filter == 1 && (t.state == 0 || t.state == 4 || t.state == 5)) || (root.filter == 2 && (t.state == 2 || t.state == 3)) || (root.filter == 3 && t.state == 1);
                             if shown: VideoCard {
                                 task: t;
                                 more => { root.task-menu(t.id); }
-                                action => { root.task-action(t.id, t.state == 0 ? 0 : t.state == 1 ? 2 : 1); }
+                                action => { root.task-action(t.id, (t.state == 0 || t.state == 4 || t.state == 5) ? 0 : t.state == 1 ? 2 : 1); }
                             }
                         }
                     }
@@ -822,12 +822,12 @@ export component App inherits Window {
             padding-top: 14px;
             padding-bottom: 14px;
             HorizontalLayout { padding-left: 20px; padding-right: 20px; height: 30px; Text { text: root.menu-title; color: Theme.muted; font-size: 13px; overflow: elide; vertical-alignment: center; } }
-            if root.menu-state == 0: MenuItem { text: "Cancel"; clicked => { root.task-action(root.menu-task, 0); } }
+            if root.menu-state == 0 || root.menu-state == 4 || root.menu-state == 5: MenuItem { text: "Cancel"; clicked => { root.task-action(root.menu-task, 0); } }
             if root.menu-state == 2 || root.menu-state == 3: MenuItem { text: "Resume"; clicked => { root.task-action(root.menu-task, 1); } }
             if root.menu-state == 1: MenuItem { text: "Open file"; clicked => { root.task-action(root.menu-task, 2); } }
             MenuItem { text: "Copy link"; clicked => { root.task-action(root.menu-task, 3); } }
             MenuItem { text: "Open link"; clicked => { root.task-action(root.menu-task, 4); } }
-            if root.menu-state != 0: MenuItem { text: "Remove"; danger: true; clicked => { root.task-action(root.menu-task, 5); } }
+            if root.menu-state != 0 && root.menu-state != 4 && root.menu-state != 5: MenuItem { text: "Remove"; danger: true; clicked => { root.task-action(root.menu-task, 5); } }
         }
     }
 

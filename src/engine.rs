@@ -3,7 +3,7 @@
 //! which is what keeps extractors working when sites change. On desktop it uses `python3`.
 
 use crate::settings::Settings;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -188,11 +188,15 @@ impl Engine {
     }
 
     /// Seal's `fetchVideoInfoFromUrl`: the full info of one video (id, extractor, vcodec...).
-    pub fn video_info(&self, url: &str, p: &Prefs) -> Result<VideoInfo, String> {
+    pub fn video_info(&self, url: &str, p: &Prefs, playlist_index: Option<usize>) -> Result<VideoInfo, String> {
         let mut a: Vec<String> = Vec::new();
         info_common(&mut a, p);
         auto_subs(&mut a, p);
-        add(&mut a, &["--dump-single-json", "-R", "1", "--no-playlist", "--socket-timeout", "5", "--"]);
+        match playlist_index {
+            Some(i) => add(&mut a, &["--playlist-items", &i.to_string(), "--dump-json"]),
+            None => add(&mut a, &["--dump-single-json"]),
+        }
+        add(&mut a, &["-R", "1", "--no-playlist", "--socket-timeout", "5", "--"]);
         a.push(url.into());
         let out = self
             .command()
@@ -206,7 +210,7 @@ impl Engine {
     }
 
     /// Runs one task: Seal's custom command, or `fetchVideoInfoFromUrl` then `downloadVideo`.
-    pub fn download(&self, o: &DlOpts, ctl: &TaskCtl, mut on: impl FnMut(Ev)) -> Result<(), String> {
+    pub fn download(&self, o: &DlOpts, info: Option<&VideoInfo>, ctl: &TaskCtl, mut on: impl FnMut(Ev)) -> Result<(), String> {
         let p = &o.prefs;
         let _ = std::fs::create_dir_all(&p.config_dir);
         let _ = std::fs::create_dir_all(&p.temp_dir);
@@ -216,7 +220,14 @@ impl Engine {
             let urls: Vec<String> = o.url.split(|c| c == '\n' || c == ' ').filter(|s| !s.trim().is_empty()).map(String::from).collect();
             build_custom_args(&urls, p, &cfg)
         } else {
-            let info = self.video_info(&o.url, p)?;
+            let fetched;
+            let info = match info {
+                Some(i) => i,
+                None => {
+                    fetched = self.video_info(&o.url, p, (o.playlist_item > 0).then_some(o.playlist_item))?;
+                    &fetched
+                }
+            };
             let cfg = format!("{}/{}.conf", p.config_dir, info.id);
             if p.crop_artwork {
                 std::fs::write(&cfg, CROP_ARTWORK_COMMAND).map_err(|e| e.to_string())?;
@@ -224,7 +235,7 @@ impl Engine {
             let dir = if p.extract_audio || info.vcodec.as_deref() == Some("none") { &p.audio_dir } else { &p.video_dir };
             let dir = if p.private_directory { &p.private_dir } else { dir };
             std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
-            build_download_args(o, &info, Some(&cfg))?
+            build_download_args(o, info, Some(&cfg))?
         };
         let mut cmd = self.command();
         cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -274,7 +285,8 @@ const CROP_ARTWORK_COMMAND: &str =
     "--ppa \"ffmpeg: -c:v mjpeg -vf crop=\\\"'if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'\\\"\"";
 
 /// Seal's `DownloadPreferences`, read from the settings (`createFromPreferences`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Prefs {
     pub extract_audio: bool,
     pub create_thumbnail: bool,
@@ -388,7 +400,7 @@ impl Prefs {
 }
 
 /// The parts of Seal's `VideoInfo` the download flow reads.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct VideoInfo {
     #[serde(default)]
     pub id: String,
@@ -434,7 +446,8 @@ pub struct Info {
     pub video: VideoInfo,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DlOpts {
     pub url: String,
     pub prefs: Prefs,
@@ -700,7 +713,7 @@ pub fn build_download_args(o: &DlOpts, info: &VideoInfo, config_file: Option<&st
     Ok(a)
 }
 
-fn pick_thumbnail(v: &VideoInfo) -> String {
+pub fn pick_thumbnail(v: &VideoInfo) -> String {
     v.thumbnails
         .iter()
         .flatten()
@@ -715,7 +728,7 @@ fn pick_thumbnail(v: &VideoInfo) -> String {
         .unwrap_or_default()
 }
 
-fn clock(s: u64) -> String {
+pub fn clock(s: u64) -> String {
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
     } else {
