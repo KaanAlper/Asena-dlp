@@ -75,6 +75,8 @@ fn page_title(id: &str) -> &'static str {
         "look" => "Look & feel",
         "about" => "About",
         "subdirectory" => "Save to subdirectory",
+        "update" => "Auto update",
+        "credits" => "Credits",
         "dark" => "Dark theme",
         "languages" => "Language",
         "trouble" => "Troubleshooting",
@@ -264,6 +266,74 @@ fn info(text: &str) -> PrefItem {
     pref("info", 11, "", text, false, "")
 }
 
+const REPO_URL: &str = "https://github.com/KaanAlper/Asena-dlp";
+
+/// AboutPage.kt. The GitHub issue row is commented out in Seal; Seal's Sponsor, Telegram and Matrix rows
+/// point at Seal's own channels and are left out.
+fn about_rows(st: &Settings) -> Vec<PrefItem> {
+    let on = st.on("auto_update");
+    vec![
+        row("readme", 5, "README", "Check the GitHub repository and the README", false, "outlined_description", true),
+        row("release", 5, "Latest release", "Look for changelogs and new versions", false, "outlined_new_releases", true),
+        row("credits", 5, "Credits", "Credits and libre software", false, "outlined_auto_awesome", true),
+        row("auto_update", 8, "Auto update", "Automatically check for the latest version on GitHub", on, if on { "outlined_update" } else { "outlined_update_disabled" }, true),
+        row("version", 5, "Version", APP_VERSION, false, "outlined_info", true),
+        row("package", 5, "Package name", "dev.asena.dlp", false, "", true),
+    ]
+}
+
+/// UpdatePage.kt
+fn update_rows(st: &Settings) -> Vec<PrefItem> {
+    let ch = st.get("update_channel");
+    vec![
+        row("auto_update", 13, "Enable auto update", "", st.on("auto_update"), "", true),
+        pref("h_channel", 0, "Update channel", "", false, ""),
+        radio("radio:Stable", "Stable", ch != "Preview"),
+        radio("radio:Preview", "Preview", ch == "Preview"),
+        row("check_update", 15, "Check for updates", "", false, "outlined_update", true),
+        pref("divider", 14, "", "", false, ""),
+        info("Install pre-release builds to preview new features and changes.\n\nThere will be some instability in these versions, so please don't hesitate to give us feedback if you experience any problems to help us improve the app for the future."),
+    ]
+}
+
+/// CreditsPage.kt: the same list, with Asena's own pieces added in front.
+const CREDITS: &[(&str, &str, &str)] = &[
+    ("Seal", "GNU General Public License v3.0", "https://github.com/JunkFood02/Seal"),
+    ("Slint", "GNU General Public License v3.0", "https://slint.dev/"),
+    ("yt-dlp", "The Unlicense", "https://github.com/yt-dlp/yt-dlp"),
+    ("Read You", "GNU General Public License v3.0", "https://github.com/Ashinch/ReadYou"),
+    ("youtubedl-android", "GNU General Public License v3.0", "https://github.com/yausername/youtubedl-android"),
+    ("Termux", "GNU General Public License v3.0", "https://github.com/termux/termux-app"),
+    ("FFmpeg", "GNU General Public License v2.0", "https://ffmpeg.org/"),
+    ("Android Jetpack", "Apache License, Version 2.0", "https://github.com/androidx/androidx"),
+    ("Kotlin", "Apache License, Version 2.0", "https://kotlinlang.org/"),
+    ("dvd", "GNU General Public License v3.0", "https://github.com/yausername/dvd"),
+    ("Accompanist", "Apache License, Version 2.0", "https://github.com/google/accompanist"),
+    ("Material Design 3", "Apache License, Version 2.0", "https://m3.material.io/"),
+    ("Material Icons", "Apache License, Version 2.0", "https://fonts.google.com/icons"),
+    ("Monet", "Apache License, Version 2.0", "https://github.com/Kyant0/Monet"),
+    ("Material color utilities", "Apache License, Version 2.0", "https://github.com/material-foundation/material-color-utilities"),
+    ("MMKV", "BSD 3-Clause License", "https://github.com/Tencent/MMKV"),
+    ("Coil", "Apache License, Version 2.0", "https://github.com/coil-kt/coil"),
+    ("aria2", "GNU General Public License v2.0", "https://github.com/aria2/aria2"),
+    ("OkHttp", "Apache License, Version 2.0", "https://github.com/square/okhttp"),
+    ("material-motion-compose", "Apache License, Version 2.0", "https://github.com/fornewid/material-motion-compose"),
+    ("unDraw", "", "https://undraw.co/"),
+    ("App icon by Icons8", "Universal Multimedia Licensing Agreement for Icons8", "https://icons8.com/"),
+];
+
+fn credits_rows() -> Vec<PrefItem> {
+    CREDITS.iter().map(|(t, l, u)| pref(&format!("credit:{u}"), 5, t, l, false, "")).collect()
+}
+
+/// InteractionPreferencePage.kt
+fn interaction_rows(st: &Settings) -> Vec<PrefItem> {
+    vec![
+        pref("h_before", 0, "Configure before download", "", false, ""),
+        row("download_type_init", 5, "Download type", &st.get("download_type_init"), false, "", true),
+    ]
+}
+
 /// AppearancePreferences.kt: dynamic colour, dark theme, language (the sample card and picker sit above).
 fn look_rows(st: &Settings) -> Vec<PrefItem> {
     let mode = st.get("dark_theme");
@@ -417,6 +487,10 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
         "network" => return network_rows(&st),
         "look" => return look_rows(&st),
         "subtitle" => return subtitle_rows(&st),
+        "interaction" => return interaction_rows(&st),
+        "about" => return about_rows(&st),
+        "update" => return update_rows(&st),
+        "credits" => return credits_rows(),
         _ => {}
     }
     if page == "settings" {
@@ -458,10 +532,6 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
             Kind::Note => pref(d.key, 6, d.title, d.desc, false, ""),
         };
         out.push(pref_on(page, item));
-    }
-    if page == "about" {
-        out.push(pref_on(page, pref("version", 5, "Version", APP_VERSION, false, "")));
-        out.push(pref("package", 6, "Package name", "dev.asena.dlp", false, ""));
     }
     out
 }
@@ -903,6 +973,7 @@ fn choice_body(key: &str) -> &'static str {
 /// Seal's SealDialog with radio rows: icon, centred title, dividers, Cancel and Confirm.
 fn open_choice(ui: &App, key: &str, title: &str, options: &[&str], current: &str) {
     ui.set_choice_title(title.into());
+    ui.set_choice_instant(key == "download_type_init");
     ui.set_choice_body(choice_body(key).into());
     match pref_icon("", key).and_then(load_icon) {
         Some(img) => {
@@ -1314,7 +1385,42 @@ fn wire_prefs(ui: &App, sh: &Sh) {
             push_page(&ui, &s, &key);
             return;
         }
+        if let Some(u) = key.strip_prefix("credit:") {
+            platform::open_url(u);
+            return;
+        }
+        match (page.as_str(), key.as_str()) {
+            ("about", "readme") => return platform::open_url(REPO_URL),
+            ("about", "release") => return platform::open_url(&format!("{REPO_URL}/releases")),
+            ("about", "credits") => return push_page(&ui, &s, "credits"),
+            ("about", "auto_update") => return push_page(&ui, &s, "update"),
+            ("about", "version") | ("about", "package") => {
+                let text = if key == "version" {
+                    format!("Asena {APP_VERSION}\nyt-dlp {}\nABI {}", s.ytdlp_version.lock().unwrap(), update::abi())
+                } else {
+                    "dev.asena.dlp".to_string()
+                };
+                platform::copy_text(&text);
+                return toast(&ui, "Info copied to clipboard");
+            }
+            ("update", "auto_update") => {
+                s.settings.lock().unwrap().toggle("auto_update");
+                s.save();
+                return refresh_prefs(&ui, &s);
+            }
+            ("update", "check_update") => {
+                let (weak, s2) = (ui.as_weak(), s.clone());
+                std::thread::spawn(move || check_app_update(weak, s2, false));
+                return;
+            }
+            _ => {}
+        }
         if let Some(v) = key.strip_prefix("radio:") {
+            if page == "update" {
+                s.settings.lock().unwrap().set("update_channel", v);
+                s.save();
+                return refresh_prefs(&ui, &s);
+            }
             if page == "dark" {
                 s.settings.lock().unwrap().set("dark_theme", v);
                 s.save();
@@ -1870,13 +1976,14 @@ fn check_app_update(weak: Weak<App>, sh: Sh, silent: bool) {
         Ok(Some(r)) => r,
         Ok(None) => {
             if !silent {
-                set(&sh, &weak, "You are on the latest version".into());
+                ui_do(&weak, |ui| toast(ui, "The current version is up to date"));
             }
             return;
         }
         Err(e) => {
+            let _ = e;
             if !silent {
-                set(&sh, &weak, format!("Could not check: {e}"));
+                ui_do(&weak, |ui| toast(ui, "Failed to update to the latest version"));
             }
             return;
         }

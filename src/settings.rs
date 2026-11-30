@@ -46,7 +46,8 @@ pub const AUDIO_CONVERT: &[&str] = &["MP3", "M4A"];
 /// Seal: NOT_CONVERT, CONVERT_ASS=1, CONVERT_LRC=2, CONVERT_SRT=3, CONVERT_VTT=4 (`convert_to` strings).
 pub const SUB_CONVERT: &[&str] = &["Unconverted", "Convert to ass", "Convert to lrc", "Convert to srt", "Convert to vtt"];
 pub const CONCURRENT: &[&str] = &["1", "8", "16", "24"];
-pub const DOWNLOAD_TYPE: &[&str] = &["Use previous selection", "Audio", "Video", "Command"];
+/// Seal: USE_PREVIOUS_SELECTION or NONE (InteractionPreferencePage.kt).
+pub const DOWNLOAD_TYPE: &[&str] = &["Use previous selection", "None"];
 pub const DARK_THEME: &[&str] = &["Follow system", "On", "Off"];
 pub const UPDATE_CHANNEL: &[&str] = &["Stable", "Pre-release"];
 

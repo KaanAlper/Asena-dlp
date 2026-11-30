@@ -284,6 +284,25 @@ export component PrefRow inherits Rectangle {
             Text { text: item.desc; color: Theme.text; font-size: 14px; wrap: word-wrap; }
         }
         if item.kind == 14: Rectangle { height: 1px; background: Theme.border; }
+        if item.kind == 15: HorizontalLayout {
+            // ProgressIndicatorButton: a FilledTonalButton with an icon, right aligned
+            alignment: end;
+            padding-right: 24px;
+            Rectangle {
+                width: tb.preferred-width + 48px + 26px;
+                height: 40px;
+                border-radius: Theme.r-btn;
+                background: Theme.secondary-container;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    padding-left: 16px;
+                    padding-right: 24px;
+                    Icon { source: item.icon; tint: Theme.on-secondary-container; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+                    tb := Text { text: item.title; color: Theme.on-secondary-container; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+                }
+            }
+        }
         if item.kind == 13: Rectangle {
             // PreferenceSwitchWithContainer: a primaryContainer card, extraLarge shape
             background: Theme.accent-bg;
@@ -302,7 +321,7 @@ export component PrefRow inherits Rectangle {
             padding-right: 16px;
             Text { text: item.desc; color: Theme.text; font-size: 14px; wrap: word-wrap; }
         }
-        if item.kind != 0 && item.kind != 6 && item.kind != 11 && item.kind != 13 && item.kind != 14: HorizontalLayout {
+        if item.kind != 0 && item.kind != 6 && item.kind != 11 && item.kind != 13 && item.kind != 14 && item.kind != 15: HorizontalLayout {
             padding-left: item.kind == 7 ? 16px : 8px;
             padding-right: item.kind == 7 ? 16px : 8px;
             spacing: 0px;

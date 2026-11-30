@@ -225,6 +225,7 @@ export component App inherits Window {
     in property <bool> choice-open: false;
     in property <string> choice-title;
     in property <string> choice-body;
+    in property <bool> choice-instant: false;
     in property <image> choice-icon;
     in property <bool> choice-has-icon: false;
     in property <[ChoiceOption]> choice-options;
@@ -864,11 +865,11 @@ export component App inherits Window {
                         Text { x: 48px; text: o.desc; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                     }
                 }
-                ct := TouchArea { clicked => { root.choice-index = i; } }
+                ct := TouchArea { clicked => { root.choice-index = i; if (root.choice-instant) { root.choice-confirmed(); } } }
             }
         }
         Rectangle { height: 1px; background: Theme.border; }
-        HorizontalLayout {
+        if !root.choice-instant: HorizontalLayout {
             spacing: 8px;
             alignment: end;
             TextBtn { text: "Cancel"; clicked => { root.choice-dismissed(); } }
