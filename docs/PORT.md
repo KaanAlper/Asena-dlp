@@ -71,9 +71,9 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [x] `ui/page/settings/appearance/DarkThemePreferences.kt` (93 lines)
 - [ ] `ui/page/settings/appearance/LanguagesPage.kt` (275 lines)
 - [ ] `ui/page/settings/BasePreferencePage.kt` (58 lines)
-- [~] `ui/page/settings/command/CommandTemplateDialog.kt` (225 lines) — CommandTemplateDialog done (OptionChipsDialog not)
-- [~] `ui/page/settings/command/TemplateEditPage.kt` (222 lines) — name, monospace template, docs link, categorized shortcut toggles with info dialogs done (custom user shortcuts editor not)
-- [~] `ui/page/settings/command/TemplateListPage.kt` (421 lines) — Use custom command switch container, template list, HelpDialog, Export/Import clipboard JSON, New template done (multi-select batch bar not)
+- [x] `ui/page/settings/command/CommandTemplateDialog.kt` (225 lines)
+- [x] `ui/page/settings/command/TemplateEditPage.kt` (222 lines)
+- [x] `ui/page/settings/command/TemplateListPage.kt` (421 lines)
 - [x] `ui/page/settings/directory/DirectoryPreferenceDialog.kt` (101 lines)
 - [~] `ui/page/settings/directory/DownloadDirectoryPreferences.kt` (615 lines) — SD card and output template dialog missing
 - [x] `ui/page/settings/format/DownloadFormatPreferences.kt` (422 lines)

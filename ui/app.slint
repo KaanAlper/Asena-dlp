@@ -768,6 +768,12 @@ export component App inherits Window {
     in property <bool> use-custom: false;
     in-out property <bool> tpl-menu-open: false;
     in-out property <bool> tpl-help-open: false;
+    in-out property <bool> tpl-select-mode: false;
+    in property <int> tpl-selected-count: 0;
+    in property <bool> tpl-all-selected: false;
+    in-out property <bool> shortcuts-dlg-open: false;
+    in property <[string]> user-shortcuts;
+    in-out property <string> new-shortcut-text;
     in-out property <bool> cmd-tpl-open: false;
     in property <bool> cmd-tpl-is-new: false;
     in-out property <string> cmd-tpl-name;
@@ -775,6 +781,15 @@ export component App inherits Window {
     in property <bool> cmd-tpl-err: false;
     callback tpl-export();
     callback tpl-import();
+    callback tpl-multi-enter(int);
+    callback tpl-multi-toggle(int);
+    callback tpl-multi-all();
+    callback tpl-multi-export();
+    callback tpl-multi-delete-ask();
+    callback tpl-multi-exit();
+    callback shortcut-add();
+    callback shortcut-remove(int);
+    callback shortcut-apply(string);
     callback cmd-tpl-paste();
     callback cmd-tpl-save();
 
@@ -1793,10 +1808,16 @@ export component App inherits Window {
                 padding-left: 4px;
                 padding-right: 4px;
                 spacing: 4px;
-                IconButton { source: @image-url("icons/m/outlined_arrow_back.svg"); clicked => { root.tpl-menu-open = false; root.go-back(); } }
-                Text { horizontal-stretch: 1; text: "Custom command"; font-size: 22px; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                IconButton {
+                    source: @image-url("icons/m/outlined_arrow_back.svg");
+                    clicked => {
+                        root.tpl-menu-open = false;
+                        if (root.tpl-select-mode) { root.tpl-multi-exit(); } else { root.go-back(); }
+                    }
+                }
+                Text { horizontal-stretch: 1; text: root.tpl-select-mode ? "Command template" : "Custom command"; font-size: 22px; color: Theme.text; vertical-alignment: center; overflow: elide; }
                 IconButton { source: @image-url("icons/m/outlined_help_outline.svg"); clicked => { root.tpl-help-open = true; } }
-                IconButton { source: @image-url("icons/m/outlined_more_vert.svg"); clicked => { root.tpl-menu-open = !root.tpl-menu-open; } }
+                if !root.tpl-select-mode: IconButton { source: @image-url("icons/m/outlined_more_vert.svg"); clicked => { root.tpl-menu-open = !root.tpl-menu-open; } }
             }
             Flickable {
                 vertical-stretch: 1;
@@ -1839,7 +1860,7 @@ export component App inherits Window {
                             padding-left: 20px;
                             padding-right: 8px;
                             spacing: 14px;
-                            Rectangle {
+                            if !root.tpl-select-mode: Rectangle {
                                 width: 22px;
                                 height: 22px;
                                 y: (parent.height - self.height) / 2;
@@ -1848,6 +1869,10 @@ export component App inherits Window {
                                 border-color: t.selected ? Theme.accent : Theme.border;
                                 Rectangle { width: 10px; height: 10px; border-radius: 5px; background: t.selected ? Theme.accent : transparent; }
                             }
+                            if root.tpl-select-mode: VerticalLayout {
+                                alignment: center;
+                                Checkbox { on: t.checked; }
+                            }
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 alignment: center;
@@ -1855,12 +1880,21 @@ export component App inherits Window {
                                 Text { text: t.name; color: Theme.text; font-size: 16px; overflow: elide; }
                                 Text { text: t.preview; color: Theme.muted; font-size: 12px; font-family: "monospace"; overflow: elide; }
                             }
-                            IconButton { source: @image-url("icons/m/outlined_edit.svg"); tint: Theme.muted; y: (parent.height - self.height) / 2; clicked => { root.edit-template(t.id); } }
+                            if !root.tpl-select-mode: IconButton { source: @image-url("icons/m/outlined_edit.svg"); tint: Theme.muted; y: (parent.height - self.height) / 2; clicked => { root.edit-template(t.id); } }
                         }
-                        ta := TouchArea { width: parent.width - 56px; clicked => { root.select-template(t.id); } }
+                        ta := TouchArea {
+                            width: root.tpl-select-mode ? parent.width : parent.width - 56px;
+                            clicked => {
+                                if (root.tpl-select-mode) { root.tpl-multi-toggle(t.id); } else { root.select-template(t.id); }
+                            }
+                            pointer-event(e) => {
+                                if (!root.tpl-select-mode && e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                                    root.tpl-multi-enter(t.id);
+                                }
+                            }
+                        }
                     }
-                    // New template row
-                    Rectangle {
+                    if !root.tpl-select-mode: Rectangle {
                         height: 60px;
                         background: ntr.pressed ? Theme.surface-hi : transparent;
                         HorizontalLayout {
@@ -1872,6 +1906,45 @@ export component App inherits Window {
                         }
                         ntr := TouchArea { clicked => { root.new-template(); } }
                     }
+                    if !root.tpl-select-mode: Rectangle {
+                        height: 60px;
+                        background: esr.pressed ? Theme.surface-hi : transparent;
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            spacing: 16px;
+                            Image { source: @image-url("icons/m/outlined_bookmark_add.svg"); colorize: Theme.muted; width: 24px; height: 24px; y: (parent.height - self.height) / 2; }
+                            Text { text: "Edit shortcuts"; font-size: 16px; color: Theme.text; vertical-alignment: center; }
+                        }
+                        esr := TouchArea { clicked => { root.shortcuts-dlg-open = true; } }
+                    }
+                }
+            }
+            if root.tpl-select-mode: Rectangle { height: 1px; background: Theme.border; }
+            if root.tpl-select-mode: HorizontalLayout {
+                height: 56px;
+                padding-left: 16px;
+                padding-right: 8px;
+                spacing: 12px;
+                Rectangle {
+                    width: 140px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout { alignment: center; Checkbox { on: root.tpl-all-selected; } }
+                        Text { text: root.tpl-selected-count + " selected"; color: Theme.text; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+                    }
+                    TouchArea { clicked => { root.tpl-multi-all(); } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                IconButton {
+                    source: @image-url("icons/m/outlined_content_paste_go.svg");
+                    tint: root.tpl-selected-count > 0 ? Theme.text : Theme.muted;
+                    clicked => { if (root.tpl-selected-count > 0) { root.tpl-multi-export(); } }
+                }
+                IconButton {
+                    source: @image-url("icons/m/outlined_delete_sweep.svg");
+                    tint: root.tpl-selected-count > 0 ? Theme.danger : Theme.muted;
+                    clicked => { if (root.tpl-selected-count > 0) { root.tpl-multi-delete-ask(); } }
                 }
             }
         }
@@ -1880,7 +1953,7 @@ export component App inherits Window {
             x: parent.width - 236px - 12px;
             y: 56px;
             width: 236px;
-            height: 104px;
+            height: 152px;
             background: Theme.container-high;
             border-radius: 12px;
             border-width: 1px;
@@ -1888,6 +1961,18 @@ export component App inherits Window {
             VerticalLayout {
                 padding-top: 4px;
                 padding-bottom: 4px;
+                Rectangle {
+                    height: 48px;
+                    background: ts-ta.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        Image { source: @image-url("icons/m/outlined_done_all.svg"); colorize: Theme.muted; width: 20px; height: 20px; y: (parent.height - self.height) / 2; }
+                        Text { text: "Select templates"; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+                    }
+                    ts-ta := TouchArea { clicked => { root.tpl-menu-open = false; root.tpl-multi-enter(-1); } }
+                }
                 Rectangle {
                     height: 48px;
                     background: te-ta.pressed ? Theme.surface-hi : transparent;
@@ -1948,7 +2033,28 @@ export component App inherits Window {
                     clicked => { root.docs(); }
                     Text { text: "Yt-dlp usage references"; color: Theme.accent; font-size: 14px; vertical-alignment: center; }
                 }
-                Section { text: "Shortcuts"; }
+                HorizontalLayout {
+                    Section { horizontal-stretch: 1; text: "Shortcuts"; }
+                    TextBtn { text: "Edit shortcuts"; clicked => { root.shortcuts-dlg-open = true; } }
+                }
+                if root.user-shortcuts.length > 0: Flickable {
+                    height: 36px;
+                    content-width: us-row.preferred-width;
+                    us-row := HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for sc in root.user-shortcuts: Rectangle {
+                            height: 32px;
+                            width: sct.preferred-width + 20px;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.outline;
+                            background: scta.pressed ? Theme.surface-hi : transparent;
+                            sct := Text { text: sc; color: Theme.text; font-size: 12px; font-family: "monospace"; horizontal-alignment: center; vertical-alignment: center; }
+                            scta := TouchArea { clicked => { root.shortcut-apply(sc); } }
+                        }
+                    }
+                }
                 Text { text: "Tap a row to add or remove its flag."; color: Theme.muted; font-size: 12px; }
                 for s[i] in root.shortcuts: Rectangle {
                     height: s.header ? 36px : 54px;
@@ -3377,6 +3483,55 @@ export component App inherits Window {
             spacing: 8px;
             TextBtn { text: "Cancel"; clicked => { root.cmd-tpl-open = false; } }
             TextBtn { text: "Confirm"; clicked => { root.cmd-tpl-save(); } }
+        }
+    }
+
+    // OptionChipsDialog (CommandTemplateDialog.kt)
+    Dialog {
+        open: root.shortcuts-dlg-open;
+        title: "Edit shortcuts";
+        icon: @image-url("icons/m/outlined_edit.svg");
+        has-icon: true;
+        dismissed => { root.shortcuts-dlg-open = false; }
+        Text { text: "Edit the custom shortcuts that can be used to compose command templates."; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        Flickable {
+            height: min(sc-list.preferred-height, 220px);
+            content-height: sc-list.preferred-height;
+            sc-list := VerticalLayout {
+                width: parent.width;
+                spacing: 6px;
+                alignment: start;
+                for sc[i] in root.user-shortcuts: Rectangle {
+                    height: 38px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 4px;
+                        Text { horizontal-stretch: 1; text: sc; color: Theme.text; font-size: 13px; font-family: "monospace"; vertical-alignment: center; overflow: elide; }
+                        IconButton { width: 32px; height: 32px; source: @image-url("icons/m/outlined_close.svg"); tint: Theme.muted; y: (parent.height - self.height) / 2; clicked => { root.shortcut-remove(i); } }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            Field {
+                horizontal-stretch: 1;
+                text <=> root.new-shortcut-text;
+                placeholder: "Shortcuts";
+                mono: true;
+                accepted => { root.shortcut-add(); }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton { source: @image-url("icons/m/outlined_add.svg"); tint: root.new-shortcut-text != "" ? Theme.accent : Theme.muted; clicked => { root.shortcut-add(); } }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            TextBtn { text: "Done"; clicked => { root.shortcuts-dlg-open = false; } }
         }
     }
 

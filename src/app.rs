@@ -160,6 +160,7 @@ struct Shared {
     sheet_urls: Mutex<Vec<String>>,
     clip_urls: Mutex<Vec<(String, bool)>>,
     saved_sel: Mutex<Option<usize>>,
+    tpl_checked: Mutex<std::collections::HashSet<u32>>,
 }
 
 impl Shared {
@@ -773,6 +774,7 @@ fn push_page(ui: &App, sh: &Shared, id: &str) {
 
 fn refresh_templates(ui: &App, sh: &Shared) {
     let st = sh.settings.lock().unwrap();
+    let checked = sh.tpl_checked.lock().unwrap();
     let rows: Vec<TemplateItem> = st
         .templates
         .iter()
@@ -781,10 +783,18 @@ fn refresh_templates(ui: &App, sh: &Shared) {
             name: t.name.clone().into(),
             preview: t.template.lines().collect::<Vec<_>>().join("  ").into(),
             selected: t.id == st.selected_template,
+            checked: checked.contains(&t.id),
         })
         .collect();
+    let sel_cnt = rows.iter().filter(|r| r.checked).count();
+    let all_sel = !rows.is_empty() && sel_cnt == rows.len();
+    let sc: Vec<SharedString> = st.shortcuts.iter().map(|s| s.clone().into()).collect();
     ui.set_use_custom(st.use_custom_command);
     ui.set_templates(model(rows));
+    ui.set_tpl_selected_count(sel_cnt as i32);
+    ui.set_tpl_all_selected(all_sel);
+    ui.set_user_shortcuts(model(sc));
+    ui.set_template_name(st.selected().map(|t| t.name.clone()).unwrap_or_default().into());
 }
 
 fn shortcut_rows(template: &str) -> ModelRc<ShortcutItem> {
@@ -849,6 +859,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         sheet_urls: Mutex::new(Vec::new()),
         clip_urls: Mutex::new(Vec::new()),
         saved_sel: Mutex::new(None),
+        tpl_checked: Mutex::new(std::collections::HashSet::new()),
     });
 
     platform::notifications_init();
@@ -3607,7 +3618,19 @@ fn wire_confirm(ui: &App, sh: &Sh) {
         let ui = weak.unwrap();
         ui.set_confirm_open(false);
         if let Pending::Confirm(key) = std::mem::replace(&mut *s.pending.lock().unwrap(), Pending::None) {
-            if key == "cookie_clear" {
+            if key == "tpl_multi_delete" {
+                let ids = std::mem::take(&mut *s.tpl_checked.lock().unwrap());
+                {
+                    let mut st = s.settings.lock().unwrap();
+                    st.templates.retain(|t| !ids.contains(&t.id));
+                    if !st.templates.iter().any(|t| t.id == st.selected_template) {
+                        st.selected_template = st.templates.first().map(|t| t.id).unwrap_or(0);
+                    }
+                }
+                s.save();
+                ui.set_tpl_select_mode(false);
+                refresh_templates(&ui, &s);
+            } else if key == "cookie_clear" {
                 {
                     let mut st = s.settings.lock().unwrap();
                     st.cookie_profiles.clear();
@@ -3770,6 +3793,131 @@ fn wire_templates(ui: &App, sh: &Sh) {
             refresh_templates(&ui, &s);
         }
         toast(&ui, &format!("Imported {n} template(s)"));
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_tpl_multi_enter(move |id| {
+        let ui = weak.unwrap();
+        {
+            let mut c = s.tpl_checked.lock().unwrap();
+            c.clear();
+            if id >= 0 {
+                c.insert(id as u32);
+            }
+        }
+        ui.set_tpl_select_mode(true);
+        refresh_templates(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_tpl_multi_exit(move || {
+        let ui = weak.unwrap();
+        s.tpl_checked.lock().unwrap().clear();
+        ui.set_tpl_select_mode(false);
+        refresh_templates(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_tpl_multi_toggle(move |id| {
+        let ui = weak.unwrap();
+        {
+            let mut c = s.tpl_checked.lock().unwrap();
+            let id = id as u32;
+            if !c.remove(&id) {
+                c.insert(id);
+            }
+        }
+        refresh_templates(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_tpl_multi_all(move || {
+        let ui = weak.unwrap();
+        {
+            let ids: Vec<u32> = s.settings.lock().unwrap().templates.iter().map(|t| t.id).collect();
+            let mut c = s.tpl_checked.lock().unwrap();
+            if c.len() == ids.len() && !ids.is_empty() {
+                c.clear();
+            } else {
+                c.clear();
+                for id in ids {
+                    c.insert(id);
+                }
+            }
+        }
+        refresh_templates(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_tpl_multi_export(move || {
+        let ui = weak.unwrap();
+        let checked = s.tpl_checked.lock().unwrap().clone();
+        let mut tmp = Settings::default();
+        tmp.templates = s.settings.lock().unwrap().templates.iter().filter(|t| checked.contains(&t.id)).cloned().collect();
+        let count = tmp.templates.len();
+        platform::copy_text(&tmp.export_templates_json());
+        toast(&ui, &format!("Exported {count} template(s)"));
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_tpl_multi_delete_ask(move || {
+        let ui = weak.unwrap();
+        let count = s.tpl_checked.lock().unwrap().len();
+        if count == 0 {
+            return;
+        }
+        *s.pending.lock().unwrap() = Pending::Confirm("tpl_multi_delete".into());
+        ui.set_confirm_title("Remove?".into());
+        ui.set_confirm_body(format!("Remove {count} item(s) from command templates for good?").into());
+        if let Some(img) = load_icon("outlined_delete") {
+            ui.set_confirm_icon(img);
+        }
+        ui.set_confirm_open(true);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_shortcut_add(move || {
+        let ui = weak.unwrap();
+        let v = ui.get_new_shortcut_text().trim().to_string();
+        if v.is_empty() {
+            return;
+        }
+        {
+            let mut st = s.settings.lock().unwrap();
+            if !st.shortcuts.iter().any(|x| x == &v) {
+                st.shortcuts.push(v);
+            }
+        }
+        s.save();
+        ui.set_new_shortcut_text("".into());
+        refresh_templates(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_shortcut_remove(move |i| {
+        let ui = weak.unwrap();
+        let idx = i as usize;
+        {
+            let mut st = s.settings.lock().unwrap();
+            if idx < st.shortcuts.len() {
+                st.shortcuts.remove(idx);
+            }
+        }
+        s.save();
+        refresh_templates(&ui, &s);
+    });
+
+    let weak = ui.as_weak();
+    ui.on_shortcut_apply(move |sc| {
+        let ui = weak.unwrap();
+        let cur = ui.get_tpl_text().to_string();
+        let sc = sc.to_string();
+        let next = if cur.trim().is_empty() {
+            sc
+        } else {
+            format!("{}\n{sc}", cur.trim_end())
+        };
+        ui.set_tpl_text(next.into());
     });
 
     let (weak, s) = (ui.as_weak(), sh.clone());
