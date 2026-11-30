@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="popup.css">
+  <title>Asena</title>
+</head>
+<body>
+  <header>
+    <img src="icons/icon-48.png" width="28" height="28" alt="">
+    <h1>Asena</h1>
+  </header>
+  <section id="what">
+    <p id="kind"></p>
+    <p id="title"></p>
+    <p id="url"></p>
+  </section>
+  <section id="choice" hidden>
+    <label><input type="radio" name="which" value="video" checked> <span>This video</span></label>
+    <label><input type="radio" name="which" value="playlist"> <span>The whole playlist</span></label>
+  </section>
+  <section class="buttons">
+    <button id="send">Send to Asena</button>
+    <button id="copy" class="plain">Copy link</button>
+  </section>
+  <p id="note"></p>
+  <script src="link.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

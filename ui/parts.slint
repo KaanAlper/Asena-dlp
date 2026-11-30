@@ -159,6 +159,25 @@ export component Radio inherits Rectangle {
     }
 }
 
+/// Material 3 checkbox: an 18dp box with a 2dp corner, filled with a check when selected.
+export component Checkbox inherits Rectangle {
+    in property <bool> on;
+    width: 18px;
+    height: 18px;
+    border-radius: 2px;
+    border-width: on ? 0px : 2px;
+    border-color: Theme.outline;
+    background: on ? Theme.accent : transparent;
+    if root.on: Image {
+        source: @image-url("icons/m/outlined_check.svg");
+        colorize: Theme.on-accent;
+        width: 16px;
+        height: 16px;
+        x: 1px;
+        y: 1px;
+    }
+}
+
 export component Switch inherits Rectangle {
     in property <bool> on;
     width: 52px;

@@ -7,3 +7,4 @@
 *.jks
 *.keystore
 .idea
+/browser/dist

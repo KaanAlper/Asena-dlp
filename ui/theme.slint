@@ -44,6 +44,15 @@ export struct TaskItem {
     has-thumb: bool,
 }
 
+export struct PlaylistEntry {
+    index: int,
+    title: string,
+    author: string,
+    thumb: image,
+    has-thumb: bool,
+    selected: bool,
+}
+
 export struct ChoiceOption {
     title: string,
     desc: string,
@@ -82,4 +91,5 @@ export struct ShortcutItem {
     group: string,
     header: bool,
     on: bool,
+    info: string,
 }

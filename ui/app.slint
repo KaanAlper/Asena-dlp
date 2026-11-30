@@ -1,7 +1,7 @@
-import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption } from "theme.slint";
+import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry } from "theme.slint";
 import { Palette } from "std-widgets.slint";
-import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Radio, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
-export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption }
+import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Radio, Checkbox, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
+export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry }
 
 /// Seal's VideoCardV2: a Card with the thumbnail on top (state label, action button, duration over it),
 /// then title, uploader and the more button.
@@ -156,6 +156,7 @@ export component App inherits Window {
     // ----- home -----
     in-out property <string> url;
     in property <[TaskItem]> tasks;
+    in-out property <string> pending-share;
     in property <bool> engine-ready: false;
     in property <string> engine-status: "Starting…";
     in property <string> toast;
@@ -184,6 +185,23 @@ export component App inherits Window {
     in-out property <string> opt-audio-format;
     in property <[TemplateItem]> templates;
 
+    // ----- playlist selection (PlaylistSelectionPage.kt) -----
+    in property <[PlaylistEntry]> pl-entries;
+    in property <string> pl-desc;
+    in property <int> pl-selected: 0;
+    in property <bool> range-open: false;
+    in property <string> range-body;
+    in-out property <string> range-from;
+    in-out property <string> range-to;
+    in property <bool> range-error: false;
+    callback pl-toggle(int);
+    callback pl-select-all();
+    callback pl-close();
+    callback pl-download();
+    callback pl-range();
+    callback range-confirmed();
+    callback range-dismissed();
+
     // ----- Look & feel -----
     out property <bool> system-dark: Palette.color-scheme == ColorScheme.dark;
     callback theme-changed();
@@ -211,6 +229,10 @@ export component App inherits Window {
     in property <bool> choice-has-icon: false;
     in property <[ChoiceOption]> choice-options;
     in-out property <int> choice-index;
+    in-out property <bool> info-open: false;
+    in property <string> info-head;
+    in property <string> info-flag;
+    in property <string> info-body;
     in property <bool> ytdlp-open: false;
     in-out property <int> ytdlp-channel: 1;
     in-out property <int> ytdlp-interval: 2;
@@ -263,10 +285,88 @@ export component App inherits Window {
     callback save-template();
     callback delete-template();
     callback toggle-shortcut(int);
+    callback shortcut-info(int);
     callback template-edited();
     callback docs();
     callback install-update();
     changed tpl-text => { root.template-edited(); }
+
+    // =================== playlist selection ===================
+    if root.page == 4: VerticalLayout {
+        HorizontalLayout {
+            height: 64px;
+            padding-left: 4px;
+            padding-right: 8px;
+            spacing: 4px;
+            IconButton { source: @image-url("icons/m/outlined_close.svg"); clicked => { root.pl-close(); } }
+            Text {
+                text: root.pl-selected == 0 ? "Download playlist" : root.pl-selected + " selected";
+                font-size: 18px;
+                font-weight: 500;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            TextBtn { text: "Download"; enabled: root.pl-selected > 0; clicked => { root.pl-download(); } }
+        }
+        Flickable {
+            VerticalLayout {
+                alignment: start;
+                HorizontalLayout {
+                    padding: 16px;
+                    Text { text: root.pl-desc; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                }
+                for e in root.pl-entries: Rectangle {
+                    height: 72px;
+                    background: ep.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing: 0px;
+                        Rectangle { width: 4px + 48px + 12px - 12px; Checkbox { x: 4px + 15px; y: (parent.height - self.height) / 2; on: e.selected; } }
+                        Rectangle {
+                            width: 112px;
+                            height: 63px;
+                            y: (parent.height - self.height) / 2;
+                            background: Theme.surface-hi;
+                            border-radius: 4px;
+                            clip: true;
+                            if e.has-thumb: Image { source: e.thumb; width: parent.width; height: parent.height; image-fit: cover; }
+                        }
+                        VerticalLayout {
+                            padding-left: 12px;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text { text: e.title; color: Theme.text; font-size: 14px; font-weight: 500; wrap: word-wrap; max-height: 40px; overflow: elide; }
+                            if e.author != "": Text { text: e.author; color: Theme.muted; font-size: 12px; overflow: elide; }
+                        }
+                    }
+                    ep := TouchArea { clicked => { root.pl-toggle(e.index); } }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            height: 56px;
+            padding-bottom: 4px;
+            Rectangle {
+                width: 150px;
+                HorizontalLayout {
+                    spacing: 0px;
+                    Rectangle { width: 16px + 18px + 16px; Checkbox { x: 16px; y: (parent.height - self.height) / 2; on: root.pl-selected == root.pl-entries.length && root.pl-selected != 0; } }
+                    Text { text: "Select all"; color: Theme.text; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+                }
+                TouchArea { clicked => { root.pl-select-all(); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            IconButton { source: @image-url("icons/m/outlined_playlist_add.svg"); clicked => { root.pl-range(); } }
+        }
+    }
 
     // =================== home ===================
     if root.page == 0: Rectangle {
@@ -544,14 +644,24 @@ export component App inherits Window {
                     height: s.header ? 36px : 54px;
                     background: !s.header && sa.pressed ? Theme.surface-hi : transparent;
                     border-radius: Theme.r;
-                    if s.header: Text { text: s.group; color: Theme.muted; font-size: 12px; font-weight: 700; vertical-alignment: bottom; height: parent.height - 4px; }
+                    if s.header: Text { text: s.group; color: Theme.accent; font-size: 14px; font-weight: 500; horizontal-alignment: left; width: parent.width; vertical-alignment: bottom; height: parent.height - 4px; }
                     if !s.header: HorizontalLayout {
                         padding-left: 2px;
                         padding-right: 6px;
                         spacing: 10px;
                         VerticalLayout {
                             alignment: center;
-                            Text { text: s.label; color: Theme.text; font-size: 15px; overflow: elide; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                Text { text: s.label; color: Theme.text; font-size: 15px; overflow: elide; vertical-alignment: center; }
+                                // what the flag does, in detail
+                                Rectangle {
+                                    width: 28px;
+                                    Icon { source: @image-url("icons/m/outlined_info.svg"); tint: Theme.muted; width: 18px; height: 18px; x: 5px; y: (parent.height - self.height) / 2; }
+                                    TouchArea { clicked => { root.shortcut-info(i); } }
+                                }
+                            }
                             Text { text: s.flag; color: Theme.muted; font-size: 12px; font-family: "monospace"; overflow: elide; }
                         }
                         Rectangle {
@@ -753,6 +863,40 @@ export component App inherits Window {
             alignment: end;
             TextBtn { text: "Cancel"; clicked => { root.choice-dismissed(); } }
             TextBtn { text: "Confirm"; clicked => { root.choice-confirmed(); } }
+        }
+    }
+    // PlaylistSelectionDialog.kt
+    Dialog {
+        open: root.range-open;
+        title: "Playlist selection";
+        icon: @image-url("icons/m/outlined_playlist_add.svg");
+        has-icon: true;
+        dismissed => { root.range-dismissed(); }
+        Text { text: root.range-body; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout { spacing: 4px; Text { text: "Start"; color: root.range-error ? Theme.danger : Theme.accent; font-size: 12px; } Field { text <=> root.range-from; } }
+            VerticalLayout { spacing: 4px; Text { text: "End"; color: root.range-error ? Theme.danger : Theme.accent; font-size: 12px; } Field { text <=> root.range-to; accepted => { root.range-confirmed(); } } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            TextBtn { text: "Cancel"; clicked => { root.range-dismissed(); } }
+            TextBtn { text: "Confirm"; clicked => { root.range-confirmed(); } }
+        }
+    }
+    // Seal's HelpDialog: help icon, title, text, "Got it"
+    Dialog {
+        open: root.info-open;
+        title: root.info-head;
+        icon: @image-url("icons/m/outlined_help_outline.svg");
+        has-icon: true;
+        dismissed => { root.info-open = false; }
+        Text { text: root.info-flag; color: Theme.accent; font-size: 13px; font-family: "monospace"; wrap: word-wrap; }
+        Text { text: root.info-body; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: end;
+            TextBtn { text: "Got it"; clicked => { root.info-open = false; } }
         }
     }
     // YtdlpUpdateChannelDialog.kt

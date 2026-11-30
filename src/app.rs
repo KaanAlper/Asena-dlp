@@ -2,7 +2,7 @@
 
 use crate::engine::{self, DlOpts, Engine, Ev, Info, Prefs, TaskCtl};
 use crate::settings::{self, template_has, template_toggle, Kind, Settings, Template, DEFS};
-use crate::{platform, theme, update, App, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
+use crate::{platform, text, theme, update, App, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -15,22 +15,37 @@ const DONE: i32 = 1;
 const FAILED: i32 = 2;
 const CANCELED: i32 = 3;
 
-/// (group, label, flag): rows of the template editor. A tick means the template has the flag.
-const SHORTCUTS: &[(&str, &str, &str)] = &[
-    ("Metadata", "Embed metadata", "--embed-metadata"),
-    ("Metadata", "Embed thumbnail", "--embed-thumbnail"),
-    ("Metadata", "Do not set the file's modified time", "--no-mtime"),
-    ("Metadata", "Save the thumbnail as a file", "--write-thumbnail"),
-    ("Metadata", "Convert thumbnails to JPG", "--convert-thumbnails jpg"),
-    ("Format", "Extract audio", "-x"),
-    ("Format", "Remux video to MKV", "--remux-video mkv"),
-    ("Format", "Prefer smaller files", "-S +size"),
-    ("Format", "Prefer H.264 and AAC", "-S vcodec:h264,res,acodec:m4a"),
-    ("Format", "16 fragment threads", "-N 16"),
-    ("Subtitles", "Embed subtitles", "--embed-subs"),
-    ("Subtitles", "English and original language", "--sub-langs en.*,.*orig"),
-    ("SponsorBlock", "Remove sponsor segments", "--sponsorblock-remove default"),
-    ("Compatibility", "Skip unavailable videos", "--compat-options no-youtube-unavailable-videos"),
+/// (group, label, flag, what it does): rows of the template editor. A tick means the template has the flag.
+/// The explanations follow yt-dlp's own help text and source.
+const SHORTCUTS: &[(&str, &str, &str, &str)] = &[
+    ("Metadata", "Embed metadata", "--embed-metadata",
+     "Writes the title, uploader, date and description into the file's own tags. It also adds chapter markers and the info JSON when the site provides them, so players and music apps show the right title and artist."),
+    ("Metadata", "Embed thumbnail", "--embed-thumbnail",
+     "Puts the video's thumbnail inside the file as cover art, so galleries and music apps show it. It works for containers that can carry a cover image, such as mp4, mkv, m4a and mp3."),
+    ("Metadata", "Do not set the file's modified time", "--no-mtime",
+     "Stops yt-dlp from copying the site's Last-modified time onto the file. The file then carries the day you downloaded it, which keeps your gallery sorted by download date."),
+    ("Metadata", "Save the thumbnail as a file", "--write-thumbnail",
+     "Saves the thumbnail as a separate image next to the video. The video itself is not changed."),
+    ("Metadata", "Convert thumbnails to JPG", "--convert-thumbnails jpg",
+     "Converts thumbnails to JPG (yt-dlp supports jpg, png and webp). Many sites serve WebP, which some players cannot use as cover art."),
+    ("Format", "Extract audio", "-x",
+     "Turns the download into an audio-only file. It needs ffmpeg and ffprobe, which Asena ships. Choose the audio format in Format settings."),
+    ("Format", "Remux video to MKV", "--remux-video mkv",
+     "Repacks the video into an MKV container without re-encoding it, only if it is not MKV already. If MKV cannot hold the codecs, remuxing fails."),
+    ("Format", "Prefer smaller files", "-S +size",
+     "Sorts the available formats by file size, smallest first (the + reverses the usual largest-first order). Handy on a slow or metered connection."),
+    ("Format", "Prefer H.264 and AAC", "-S vcodec:h264,res,acodec:m4a",
+     "Sorts formats so H.264 video comes first, then the higher resolution, then M4A (AAC) audio. Such files play on almost every device and merge into MP4 without conversion."),
+    ("Format", "16 fragment threads", "-N 16",
+     "Downloads up to 16 fragments of a DASH or HLS video at the same time. yt-dlp's default is 1, so this is faster on a fast connection."),
+    ("Subtitles", "Embed subtitles", "--embed-subs",
+     "Embeds the downloaded subtitles into the video file. yt-dlp can do this only for mp4, webm and mkv. Use it together with --sub-langs."),
+    ("Subtitles", "English and original language", "--sub-langs en.*,.*orig",
+     "Chooses which subtitle languages to download: every English track (en.* is a regular expression) and the video's original-language track (.*orig). Separate entries with commas; a leading - excludes a language."),
+    ("SponsorBlock", "Remove sponsor segments", "--sponsorblock-remove default",
+     "Cuts the SponsorBlock categories out of the video. \"default\" means all categories except filler, such as sponsors, intros, outros and self-promotion. It needs the SponsorBlock service to be reachable."),
+    ("Compatibility", "Skip unavailable videos", "--compat-options no-youtube-unavailable-videos",
+     "By default yt-dlp asks YouTube to reload a playlist with its deleted and private videos included. This option turns that off, so playlists contain only videos you can actually download."),
 ];
 
 const AUDIO_NONE: &str = "Not specified (default)";
@@ -94,6 +109,7 @@ struct Shared {
     files: Mutex<HashMap<i32, String>>,
     next_id: AtomicI32,
     probe_gen: AtomicU32,
+    playlist: Mutex<Option<(String, Info)>>,
     last_info: Mutex<Option<Info>>,
     apk: Mutex<Option<PathBuf>>,
     nav: Mutex<Vec<String>>,
@@ -535,10 +551,10 @@ fn refresh_templates(ui: &App, sh: &Shared) {
 fn shortcut_rows(template: &str) -> ModelRc<ShortcutItem> {
     let mut rows = Vec::new();
     let mut group = "";
-    for (g, label, flag) in SHORTCUTS {
+    for (g, label, flag, info) in SHORTCUTS {
         if *g != group {
             group = g;
-            rows.push(ShortcutItem { label: "".into(), flag: "".into(), group: (*g).into(), header: true, on: false });
+            rows.push(ShortcutItem { label: "".into(), flag: "".into(), group: (*g).into(), header: true, on: false, info: "".into() });
         }
         rows.push(ShortcutItem {
             label: (*label).into(),
@@ -546,6 +562,7 @@ fn shortcut_rows(template: &str) -> ModelRc<ShortcutItem> {
             group: (*g).into(),
             header: false,
             on: template_has(template, flag),
+            info: (*info).into(),
         });
     }
     model(rows)
@@ -566,6 +583,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         files: Mutex::new(HashMap::new()),
         next_id: AtomicI32::new(1),
         probe_gen: AtomicU32::new(0),
+        playlist: Mutex::new(None),
         last_info: Mutex::new(None),
         apk: Mutex::new(None),
         nav: Mutex::new(vec!["home".into()]),
@@ -587,7 +605,29 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     wire_tasks(&ui, &sh);
     wire_prefs(&ui, &sh);
     wire_templates(&ui, &sh);
+    wire_playlist(&ui, &sh);
     wire_updates(&ui, &sh);
+
+    // Seal's MainActivity: a link shared to the app (or opened with asena://) opens the download sheet.
+    let share_timer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        share_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(700), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if let Some(raw) = platform::take_shared_text() {
+                match text::url_from_shared(&raw) {
+                    Some(u) => ui.set_pending_share(u.into()),
+                    None => toast(&ui, "Unable to match URL from shared content"),
+                }
+            }
+            let pending = ui.get_pending_share();
+            if !pending.is_empty() && ui.get_engine_ready() && ui.get_page() == 0 {
+                ui.set_pending_share("".into());
+                ui.set_url(pending.clone());
+                ui.invoke_open_sheet(pending);
+            }
+        });
+    }
 
     #[cfg(debug_assertions)]
     preview(&ui, &sh);
@@ -595,6 +635,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     let (weak, s2) = (ui.as_weak(), sh.clone());
     std::thread::spawn(move || bootstrap(weak, s2));
     ui.run().expect("event loop");
+    drop(share_timer);
     sh.save();
 }
 
@@ -713,7 +754,7 @@ fn wire_sheet(ui: &App, sh: &Sh) {
         }
         refresh_templates(&ui, &s);
         if !s.settings.lock().unwrap().on("configure") {
-            begin_download(&ui, &s, &url, None);
+            begin_download(&ui, &s, &url, None, None);
             return;
         }
         ui.set_sheet_loading(true);
@@ -787,7 +828,14 @@ fn wire_sheet(ui: &App, sh: &Sh) {
         let info = s.last_info.lock().unwrap().clone();
         let url = ui.get_url().trim().to_string();
         ui.set_sheet_open(false);
-        begin_download(&ui, &s, &url, info);
+        // Seal: a playlist goes to the selection page first
+        if let Some(i) = info.clone().filter(|i| i.is_playlist && i.count > 0) {
+            if ui.get_opt_playlist() && !ui.get_opt_custom() {
+                open_playlist(&ui, &s, &url, i);
+                return;
+            }
+        }
+        begin_download(&ui, &s, &url, info, None);
     });
 }
 
@@ -829,7 +877,159 @@ fn open_choice(ui: &App, key: &str, title: &str, options: &[&str], current: &str
 
 // ---------------------------------------------------------------- tasks
 
-fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>) {
+fn entry_json<'a>(info: Option<&'a Info>, n: usize) -> Option<&'a serde_json::Value> {
+    info?.video.entries.as_ref()?.get(n.checked_sub(1)?)
+}
+
+fn entry_title(info: Option<&Info>, n: usize) -> Option<String> {
+    entry_json(info, n)?.get("title")?.as_str().map(String::from)
+}
+
+fn recount_selected(ui: &App) {
+    let m = ui.get_pl_entries();
+    ui.set_pl_selected((0..m.row_count()).filter(|&i| m.row_data(i).map(|e| e.selected).unwrap_or(false)).count() as i32);
+}
+
+/// PlaylistSelectionPage.kt: choose which videos of a playlist to download.
+fn open_playlist(ui: &App, sh: &Sh, url: &str, info: Info) {
+    let rows: Vec<PlaylistEntry> = info
+        .video
+        .entries
+        .iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, v)| PlaylistEntry {
+            index: (i + 1) as i32,
+            title: v.get("title").and_then(|t| t.as_str()).map(String::from).unwrap_or_else(|| (i + 1).to_string()).into(),
+            author: v
+                .get("channel")
+                .or_else(|| v.get("uploader"))
+                .and_then(|a| a.as_str())
+                .map(String::from)
+                .unwrap_or_else(|| info.uploader.clone())
+                .into(),
+            thumb: Image::default(),
+            has_thumb: false,
+            selected: false,
+        })
+        .collect();
+    ui.set_pl_desc(format!("Select videos to download from the playlist \"{}\"", info.title).into());
+    ui.set_pl_entries(model(rows));
+    ui.set_pl_selected(0);
+    ui.set_page(4);
+    // the thumbnails arrive one by one
+    let thumbs: Vec<(usize, String)> = info
+        .video
+        .entries
+        .iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(i, v)| {
+            let u = v.get("thumbnails")?.as_array()?.last()?.get("url")?.as_str()?.to_string();
+            Some((i, u))
+        })
+        .collect();
+    *sh.playlist.lock().unwrap() = Some((url.to_string(), info));
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    std::thread::spawn(move || {
+        for (i, u) in thumbs {
+            let Some(path) = fetch_thumb(&s, &u) else { continue };
+            ui_do(&weak, move |ui| {
+                if let Ok(img) = Image::load_from_path(&path) {
+                    let m = ui.get_pl_entries();
+                    if let Some(mut e) = m.row_data(i) {
+                        e.thumb = img;
+                        e.has_thumb = true;
+                        m.set_row_data(i, e);
+                    }
+                }
+            });
+        }
+    });
+}
+
+fn wire_playlist(ui: &App, sh: &Sh) {
+    let weak = ui.as_weak();
+    ui.on_pl_toggle(move |index| {
+        let ui = weak.unwrap();
+        let m = ui.get_pl_entries();
+        if let Some(mut e) = m.row_data((index - 1) as usize) {
+            e.selected = !e.selected;
+            m.set_row_data((index - 1) as usize, e);
+        }
+        recount_selected(&ui);
+    });
+    let weak = ui.as_weak();
+    ui.on_pl_select_all(move || {
+        let ui = weak.unwrap();
+        let m = ui.get_pl_entries();
+        let all = ui.get_pl_selected() as usize == m.row_count() && m.row_count() != 0;
+        for i in 0..m.row_count() {
+            if let Some(mut e) = m.row_data(i) {
+                e.selected = !all;
+                m.set_row_data(i, e);
+            }
+        }
+        recount_selected(&ui);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_pl_close(move || {
+        *s.playlist.lock().unwrap() = None;
+        weak.unwrap().set_page(0);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_pl_download(move || {
+        let ui = weak.unwrap();
+        let m = ui.get_pl_entries();
+        let chosen: Vec<usize> = (0..m.row_count()).filter_map(|i| m.row_data(i)).filter(|e| e.selected).map(|e| e.index as usize).collect();
+        let Some((url, info)) = s.playlist.lock().unwrap().take() else { return };
+        ui.set_page(0);
+        begin_download(&ui, &s, &url, Some(info), Some(chosen));
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_pl_range(move || {
+        let ui = weak.unwrap();
+        let (count, title) = {
+            let g = s.playlist.lock().unwrap();
+            match g.as_ref() {
+                Some((_, i)) => (i.count, i.title.clone()),
+                None => return,
+            }
+        };
+        ui.set_range_from("1".into());
+        ui.set_range_to(count.to_string().into());
+        ui.set_range_body(format!("Specify the range of videos to download from the playlist \"{title}\" (from 1 to {count}).").into());
+        ui.set_range_error(false);
+        ui.set_range_open(true);
+    });
+    let weak = ui.as_weak();
+    ui.on_range_confirmed(move || {
+        let ui = weak.unwrap();
+        let m = ui.get_pl_entries();
+        let count = m.row_count();
+        let parse = |v: SharedString| v.trim().parse::<usize>().ok().filter(|n| (1..=count).contains(n));
+        match (parse(ui.get_range_from()), parse(ui.get_range_to())) {
+            (Some(a), Some(b)) if a <= b => {
+                for i in 0..count {
+                    if let Some(mut e) = m.row_data(i) {
+                        e.selected = (a..=b).contains(&(i + 1));
+                        m.set_row_data(i, e);
+                    }
+                }
+                recount_selected(&ui);
+                ui.set_range_open(false);
+            }
+            _ => {
+                ui.set_range_error(true);
+                toast(&ui, "Invalid index range");
+            }
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_range_dismissed(move || weak.unwrap().set_range_open(false));
+}
+
+fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>, items: Option<Vec<usize>>) {
     if !platform::storage_ok() {
         platform::request_storage();
         ui.set_sheet_open(false);
@@ -865,11 +1065,12 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>) {
 
     // Seal downloads a playlist as one task per item (`playlistItem`), a link otherwise.
     let is_playlist = info.as_ref().map(|i| i.is_playlist).unwrap_or(false);
-    let jobs: Vec<usize> = match (&custom, prefs.download_playlist && is_playlist) {
-        (None, true) => (1..=info.as_ref().map(|i| i.count).unwrap_or(1).max(1)).collect(),
+    let jobs: Vec<usize> = match (&items, &custom, prefs.download_playlist && is_playlist) {
+        (Some(chosen), None, _) if !chosen.is_empty() => chosen.clone(),
+        (None, None, true) => (1..=info.as_ref().map(|i| i.count).unwrap_or(1).max(1)).collect(),
         _ => vec![0],
     };
-    let count = jobs.len();
+    let total = info.as_ref().map(|i| i.count).unwrap_or(jobs.len());
     let thumb = info.as_ref().and_then(|i| fetch_thumb(sh, &i.thumb_url)).and_then(|p| Image::load_from_path(&p).ok());
     let m = ui.get_tasks();
     let vm = m.as_any().downcast_ref::<VecModel<TaskItem>>().expect("task model");
@@ -889,7 +1090,7 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>) {
         let title = match (item, base.is_empty()) {
             (0, true) => url.to_string(),
             (0, false) => base,
-            (n, _) => format!("{base} · {n}/{count}"),
+            (n, _) => entry_title(info.as_ref(), n).unwrap_or_else(|| format!("{base} · {n}/{total}")),
         };
         let uploader = info.as_ref().map(|i| i.uploader.clone()).unwrap_or_default();
         sh.meta.lock().unwrap().insert(id, Meta { url: url.to_string(), title: if item == 0 { title.clone() } else { String::new() }, uploader: uploader.clone() });
@@ -1502,6 +1703,17 @@ fn wire_templates(ui: &App, sh: &Sh) {
                     m.set_row_data(i, r);
                 }
             }
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_shortcut_info(move |i| {
+        let ui = weak.unwrap();
+        if let Some(r) = ui.get_shortcuts().row_data(i as usize) {
+            ui.set_info_head(r.label.clone());
+            ui.set_info_flag(r.flag.clone());
+            ui.set_info_body(r.info.clone());
+            ui.set_info_open(true);
         }
     });
 

@@ -21,6 +21,7 @@ ureq = { version = "3", features = ["json"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 shlex = "1"
 dirs = "6"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
 material-colors = { version = "0.5", default-features = false, features = ["std"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
