@@ -676,6 +676,7 @@ fn radio(key: &str, title: &str, on: bool) -> PrefItem {
 
 fn show_page(ui: &App, sh: &Shared) {
     let top = sh.nav.lock().unwrap().last().cloned().unwrap_or_else(|| "home".into());
+    ui.set_current_route(top.clone().into());
     match top.as_str() {
         "home" => ui.set_page(0),
         "templates" => {
@@ -922,6 +923,22 @@ fn wire_theme(ui: &App, sh: &Sh) {
 fn wire_navigation(ui: &App, sh: &Sh) {
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_open_page(move |id| push_page(&weak.unwrap(), &s, &id));
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_drawer_nav(move |dest| {
+        let ui = weak.unwrap();
+        let dest = dest.to_string();
+        if dest == "home" {
+            *s.nav.lock().unwrap() = vec!["home".into()];
+            show_page(&ui, &s);
+            return;
+        }
+        if dest == "downloads" {
+            ui.invoke_hist_open();
+            return;
+        }
+        *s.nav.lock().unwrap() = vec!["home".into(), dest];
+        show_page(&ui, &s);
+    });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_go_back(move || {
         let ui = weak.unwrap();

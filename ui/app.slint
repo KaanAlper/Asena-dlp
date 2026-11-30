@@ -392,6 +392,38 @@ component ActionPillBtn inherits Rectangle {
     pa := TouchArea { clicked => { root.clicked(); } }
 }
 
+/// NavigationDrawerItem (NavigationDrawer.kt): 56dp pill row with 24dp leading icon and label.
+component DrawerItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected: false;
+    callback clicked();
+    height: 56px;
+    border-radius: 28px;
+    background: selected ? Theme.secondary-container : da.pressed ? Theme.surface-hi : transparent;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 24px;
+        spacing: 12px;
+        Image {
+            source: root.icon;
+            colorize: root.selected ? Theme.on-secondary-container : Theme.muted;
+            width: 24px;
+            height: 24px;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.text;
+            color: root.selected ? Theme.on-secondary-container : Theme.text;
+            font-size: 14px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    da := TouchArea { clicked => { root.clicked(); } }
+}
+
 component Dialog inherits Rectangle {
     in property <bool> open;
     in property <string> title;
@@ -431,6 +463,9 @@ export component App inherits Window {
     // 0 home, 1 preference list, 2 command templates, 3 template editor,
     // 4 playlist, 5 downloads, 6 format selection, 7 running tasks, 8 task log, 9 cookie profiles
     in-out property <int> page: 0;
+    in-out property <bool> drawer-open: false;
+    in property <string> current-route: "home";
+    callback drawer-nav(string);
 
     // ----- home -----
     in-out property <string> url;
@@ -1378,6 +1413,7 @@ export component App inherits Window {
             HorizontalLayout {
                 padding: 10px;
                 height: 64px;
+                IconButton { source: @image-url("icons/m/outlined_menu.svg"); clicked => { root.drawer-open = true; } }
                 IconButton { source: @image-url("icons/m/outlined_settings.svg"); clicked => { root.open-page("settings"); } }
                 Rectangle { }
                 IconButton { source: @image-url("icons/m/outlined_terminal.svg"); clicked => { root.open-page("tasks"); } }
@@ -2739,6 +2775,94 @@ export component App inherits Window {
             alignment: end;
             TextBtn { text: "Later"; clicked => { root.update-popup = false; } }
             TextBtn { text: "Install"; clicked => { root.update-popup = false; root.install-update(); } }
+        }
+    }
+
+    // =================== navigation drawer (NavigationDrawer.kt) ===================
+    Modal { open: root.drawer-open; dismissed => { root.drawer-open = false; } }
+    Rectangle {
+        visible: root.drawer-open;
+        width: min(320px, parent.width - 56px);
+        height: parent.height;
+        x: root.drawer-open ? 0px : -self.width;
+        animate x { duration: 220ms; easing: ease-out; }
+        background: Theme.surface;
+        border-top-right-radius: 16px;
+        border-bottom-right-radius: 16px;
+        TouchArea { }
+        Flickable {
+            content-height: drawer-col.preferred-height;
+            drawer-col := VerticalLayout {
+                width: parent.width;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 48px;
+                padding-bottom: 24px;
+                spacing: 2px;
+                alignment: start;
+                DrawerItem {
+                    text: "Download queue";
+                    icon: root.page == 0 ? @image-url("icons/m/filled_download.svg") : @image-url("icons/m/outlined_download.svg");
+                    selected: root.page == 0;
+                    clicked => { root.drawer-open = false; root.drawer-nav("home"); }
+                }
+                DrawerItem {
+                    text: "Downloads";
+                    icon: root.page == 5 ? @image-url("icons/m/filled_subscriptions.svg") : @image-url("icons/m/outlined_subscriptions.svg");
+                    selected: root.page == 5;
+                    clicked => { root.drawer-open = false; root.drawer-nav("downloads"); }
+                }
+                DrawerItem {
+                    text: "Custom command";
+                    icon: root.page == 7 ? @image-url("icons/m/filled_terminal.svg") : @image-url("icons/m/outlined_terminal.svg");
+                    selected: root.page == 7;
+                    clicked => { root.drawer-open = false; root.drawer-nav("tasks"); }
+                }
+                DrawerItem {
+                    text: "Settings";
+                    icon: root.current-route == "settings" ? @image-url("icons/m/filled_settings.svg") : @image-url("icons/m/outlined_settings.svg");
+                    selected: root.current-route == "settings";
+                    clicked => { root.drawer-open = false; root.drawer-nav("settings"); }
+                }
+                Rectangle { height: 8px; }
+                Rectangle { height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-top: 16px;
+                    padding-bottom: 12px;
+                    Text { text: "Settings"; color: Theme.tertiary; font-size: 14px; font-weight: 500; }
+                }
+                DrawerItem {
+                    text: "General";
+                    icon: @image-url("icons/m/round_settings_applications.svg");
+                    selected: root.current-route == "general";
+                    clicked => { root.drawer-open = false; root.drawer-nav("general"); }
+                }
+                DrawerItem {
+                    text: "Download directory";
+                    icon: @image-url("icons/m/round_folder.svg");
+                    selected: root.current-route == "directory";
+                    clicked => { root.drawer-open = false; root.drawer-nav("directory"); }
+                }
+                DrawerItem {
+                    text: "Cookies";
+                    icon: @image-url("icons/m/round_cookie.svg");
+                    selected: root.page == 9;
+                    clicked => { root.drawer-open = false; root.drawer-nav("cookies"); }
+                }
+                DrawerItem {
+                    text: "Troubleshooting";
+                    icon: @image-url("icons/m/round_bug_report.svg");
+                    selected: root.current-route == "trouble";
+                    clicked => { root.drawer-open = false; root.drawer-nav("trouble"); }
+                }
+                DrawerItem {
+                    text: "About";
+                    icon: @image-url("icons/m/round_info.svg");
+                    selected: root.current-route == "about";
+                    clicked => { root.drawer-open = false; root.drawer-nav("about"); }
+                }
+            }
         }
     }
 
