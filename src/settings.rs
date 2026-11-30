@@ -198,6 +198,7 @@ pub struct Settings {
     pub next_template_id: u32,
     pub cookie_profiles: Vec<CookieProfile>,
     pub next_cookie_id: u32,
+    pub saved_links: Vec<String>,
 }
 
 pub fn default_download_dir(kind: &str) -> String {

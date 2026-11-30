@@ -53,10 +53,10 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/download/NotificationPermissionDialog.kt` (39 lines)
 - [x] `ui/page/download/PlaylistSelectionDialog.kt` (115 lines)
 - [ ] `ui/page/downloadv2/ActionSheet.kt` (517 lines)
-- [~] `ui/page/downloadv2/configure/DownloadDialogV2.kt` (1177 lines) — type chips/segmented, Preset+Custom cards, additional settings (Cookies + CookiesQuickSettingsDialog, Subtitles, Thumbnail), action buttons, error page, quick dialogs
+- [~] `ui/page/downloadv2/configure/DownloadDialogV2.kt` (1177 lines) — type chips/segmented, Preset+Custom cards, ConfigurePagePlaylistVariant (multi-link), additional settings (Cookies + CookiesQuickSettingsDialog, Subtitles, Thumbnail), action buttons, scrollable error page, quick dialogs
 - [~] `ui/page/downloadv2/configure/DownloadDialogViewModel.kt` (236 lines)
 - [~] `ui/page/downloadv2/configure/FormatPage.kt` (1089 lines) — missing: clip range slider, split by chapter, thumbnail dialog, abs hint
-- [ ] `ui/page/downloadv2/configure/InputUrlDialog.kt` (548 lines)
+- [~] `ui/page/downloadv2/configure/InputUrlDialog.kt` (548 lines) — InputUrlPage, Paste URL / Select from N links / Saved links chips, URLSelectionDialog (Select all + checkboxes), SavedUrlDialogImpl (radio + delete button instead of swipe-to-dismiss)
 - [~] `ui/page/downloadv2/configure/PlaylistSelectionPage.kt` (390 lines) — preset sheet after selection missing
 - [ ] `ui/page/downloadv2/DownloadPageV2.kt` (815 lines)
 - [ ] `ui/page/downloadv2/TopBarNestedScrollConnection.kt` (95 lines)

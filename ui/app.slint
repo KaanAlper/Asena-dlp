@@ -1,7 +1,7 @@
-import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem } from "theme.slint";
+import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem } from "theme.slint";
 import { Palette } from "std-widgets.slint";
 import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Radio, Checkbox, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
-export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem }
+export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem }
 
 /// Seal's VideoCardV2: a Card with the thumbnail on top (state label, action button, duration over it),
 /// then title, uploader and the more button.
@@ -447,7 +447,32 @@ export component App inherits Window {
     in-out property <bool> opt-sponsor;
     in-out property <bool> opt-audio;
     in-out property <bool> opt-custom;
-    // v2 configure sheet (DownloadDialogV2.kt)
+    // v2 configure sheet (DownloadDialogV2.kt + InputUrlDialog.kt)
+    in-out property <bool> sheet-input: false;
+    in property <bool> sheet-multi: false;
+    in-out property <string> input-url;
+    in property <int> clip-url-count: 0;
+    in property <bool> input-can-save: false;
+    in property <bool> has-saved-urls: false;
+    in-out property <bool> multi-url-open: false;
+    in property <[UrlCheckItem]> clip-urls;
+    in property <bool> clip-all-selected: false;
+    in property <bool> clip-any-selected: false;
+    in-out property <bool> saved-url-open: false;
+    in property <[UrlCheckItem]> saved-urls;
+    in property <bool> saved-has-sel: false;
+    callback input-url-changed();
+    callback input-paste-first();
+    callback input-open-multi();
+    callback input-save-or-open();
+    callback input-proceed();
+    callback clip-url-toggle(int);
+    callback clip-url-toggle-all();
+    callback clip-url-confirm();
+    callback saved-url-select(int);
+    callback saved-url-remove(int);
+    callback saved-url-confirm();
+    changed input-url => { root.input-url-changed(); }
     in-out property <int> dl-type: 1;
     in property <bool> dl-types4: false;
     in-out property <bool> use-fmt: true;
@@ -1445,9 +1470,9 @@ export component App inherits Window {
             width: 56px;
             height: 56px;
             border-radius: Theme.r-fab;
-            background: !(root.engine-ready && root.url != "") ? Theme.surface-hi : da.pressed ? Theme.accent-dim : Theme.accent;
-            Icon { source: @image-url("icons/m/outlined_file_download.svg"); tint: root.engine-ready && root.url != "" ? Theme.on-accent : Theme.muted; width: 24px; height: 24px; }
-            da := TouchArea { clicked => { if (root.engine-ready && root.url != "") { root.open-sheet(root.url); } } }
+            background: !root.engine-ready ? Theme.surface-hi : da.pressed ? Theme.accent-dim : Theme.accent;
+            Icon { source: @image-url("icons/m/outlined_file_download.svg"); tint: root.engine-ready ? Theme.on-accent : Theme.muted; width: 24px; height: 24px; }
+            da := TouchArea { clicked => { if (root.engine-ready) { root.open-sheet(root.url); } } }
         }
     }
 
@@ -1658,18 +1683,69 @@ export component App inherits Window {
                     height: 14px;
                     Rectangle { width: 36px; height: 4px; background: Theme.border; border-radius: 2px; }
                 }
-                if root.sheet-loading: VerticalLayout {
+                if root.sheet-input: VerticalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    spacing: 0px;
+                    Image { source: @image-url("icons/m/outlined_add.svg"); colorize: Theme.text; width: 24px; height: 24px; x: (parent.width - self.width) / 2; }
+                    Rectangle { height: 16px; }
+                    Text { text: "New download task"; font-size: 24px; color: Theme.text; horizontal-alignment: center; wrap: word-wrap; }
+                    Rectangle { height: 12px; }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Field {
+                            horizontal-stretch: 1;
+                            text <=> root.input-url;
+                            placeholder: "Video link";
+                            multiline: true;
+                            min-height: 76px;
+                            accepted => { root.input-proceed(); }
+                        }
+                        if root.input-url != "": VerticalLayout {
+                            alignment: center;
+                            IconButton { source: @image-url("icons/m/outlined_clear.svg"); tint: Theme.muted; clicked => { root.input-url = ""; } }
+                        }
+                    }
+                    Rectangle { height: 10px; }
+                    Flickable {
+                        height: 36px;
+                        content-width: input-chips.preferred-width;
+                        input-chips := HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            if root.clip-url-count > 0: AssistChip { icon: @image-url("icons/m/outlined_content_paste.svg"); text: "Paste URL"; clicked => { root.input-paste-first(); } }
+                            if root.clip-url-count > 1: AssistChip { icon: @image-url("icons/m/outlined_content_paste_go.svg"); text: "Select from " + root.clip-url-count + " links"; clicked => { root.input-open-multi(); } }
+                            if root.input-can-save || root.has-saved-urls: AssistChip {
+                                icon: @image-url("icons/m/outlined_add_link.svg");
+                                text: root.input-can-save ? "Add to Saved links" : "Saved links";
+                                clicked => { root.input-save-or-open(); }
+                            }
+                        }
+                    }
+                    Rectangle { height: 24px; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 12px;
+                        Btn { text: "Cancel"; has-icon: true; icon: @image-url("icons/m/outlined_cancel.svg"); clicked => { root.close-sheet(); } }
+                        Btn { text: "Continue"; primary: true; has-icon: true; icon: @image-url("icons/m/outlined_arrow_forward.svg"); clicked => { root.input-proceed(); } }
+                    }
+                }
+                if !root.sheet-input && root.sheet-loading: VerticalLayout {
                     padding-top: 120px;
                     padding-bottom: 120px;
                     Text { text: "Loading…"; color: Theme.muted; horizontal-alignment: center; }
                 }
-                if !root.sheet-loading && root.sheet-error != "": VerticalLayout {
+                if !root.sheet-input && !root.sheet-loading && root.sheet-error != "": VerticalLayout {
                     padding-left: 20px;
                     padding-right: 20px;
                     spacing: 12px;
                     Image { source: @image-url("icons/m/outlined_error_outline.svg"); colorize: Theme.text; width: 40px; height: 40px; x: (parent.width - self.width) / 2; }
                     Text { text: "Could not fetch video info"; font-size: 16px; font-weight: 500; color: Theme.text; horizontal-alignment: center; }
-                    Text { text: root.sheet-error; font-size: 12px; font-family: "monospace"; color: Theme.muted; wrap: word-wrap; max-height: 240px; overflow: elide; }
+                    Flickable {
+                        height: min(err-txt.preferred-height + 8px, 240px);
+                        content-height: err-txt.preferred-height + 8px;
+                        err-txt := Text { width: parent.width; text: root.sheet-error; font-size: 12px; font-family: "monospace"; color: Theme.muted; wrap: word-wrap; }
+                    }
                     HorizontalLayout {
                         alignment: center;
                         spacing: 8px;
@@ -1677,7 +1753,7 @@ export component App inherits Window {
                         Btn { text: "Copy report"; primary: true; clicked => { root.sheet-copy-error(); } }
                     }
                 }
-                if !root.sheet-loading && root.sheet-error == "": VerticalLayout {
+                if !root.sheet-input && !root.sheet-loading && root.sheet-error == "": VerticalLayout {
                     // Header
                     VerticalLayout {
                         padding-left: 20px;
@@ -1689,7 +1765,28 @@ export component App inherits Window {
                         Rectangle { height: 8px; }
                         // DrawerSheetSubtitle
                         SheetSubtitle { text: "Download type"; }
-                        if root.dl-types4: Flickable {
+                        // ConfigurePagePlaylistVariant: Video & Audio only
+                        if root.sheet-multi: Rectangle {
+                            height: 40px;
+                            border-radius: 20px;
+                            border-width: 1px;
+                            border-color: Theme.outline;
+                            clip: true;
+                            HorizontalLayout {
+                                for t[i] in ["Audio", "Video"]: Rectangle {
+                                    background: root.dl-type == i ? Theme.secondary-container : transparent;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        spacing: 8px;
+                                        if root.dl-type == i: Image { source: @image-url("icons/m/outlined_check.svg"); colorize: Theme.on-secondary-container; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+                                        Text { text: t; color: root.dl-type == i ? Theme.on-secondary-container : Theme.text; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+                                    }
+                                    if i > 0: Rectangle { x: 0px; width: 1px; background: Theme.outline; }
+                                    TouchArea { clicked => { root.sheet-type(i); } }
+                                }
+                            }
+                        }
+                        if !root.sheet-multi && root.dl-types4: Flickable {
                             height: 40px;
                             HorizontalLayout {
                                 spacing: 8px;
@@ -1702,7 +1799,7 @@ export component App inherits Window {
                             }
                         }
                         // SingleChoiceSegmentedButtonRow
-                        if !root.dl-types4: Rectangle {
+                        if !root.sheet-multi && !root.dl-types4: Rectangle {
                             height: 40px;
                             border-radius: 20px;
                             border-width: 1px;
@@ -1723,18 +1820,18 @@ export component App inherits Window {
                                 }
                             }
                         }
-                        if root.dl-type != 3: VerticalLayout {
+                        if root.sheet-multi || root.dl-type != 3: VerticalLayout {
                             SheetSubtitle { text: "Format selection"; }
                             ChoiceCard {
                                 title: "Preset";
                                 desc: root.preset-desc;
-                                icon: !root.use-fmt ? @image-url("icons/m/filled_settings_suggest.svg") : @image-url("icons/m/outlined_settings_suggest.svg");
-                                selected: !root.use-fmt;
-                                has-action: !root.use-fmt && root.dl-type != 2;
+                                icon: (root.sheet-multi || !root.use-fmt) ? @image-url("icons/m/filled_settings_suggest.svg") : @image-url("icons/m/outlined_settings_suggest.svg");
+                                selected: root.sheet-multi || !root.use-fmt;
+                                has-action: root.sheet-multi || (!root.use-fmt && root.dl-type != 2);
                                 action-icon: @image-url("icons/m/outlined_more_vert.svg");
-                                clicked => { if (!root.use-fmt && root.dl-type != 2) { root.sheet-preset-edit(); } else { root.sheet-mode(false); } }
+                                clicked => { if (root.sheet-multi || (!root.use-fmt && root.dl-type != 2)) { root.sheet-preset-edit(); } else { root.sheet-mode(false); } }
                             }
-                            ChoiceCard {
+                            if !root.sheet-multi: ChoiceCard {
                                 title: "Custom";
                                 desc: "Choose from formats, subtitles, and customize further";
                                 icon: root.use-fmt ? @image-url("icons/m/filled_video_file.svg") : @image-url("icons/m/outlined_video_file.svg");
@@ -1743,7 +1840,7 @@ export component App inherits Window {
                                 clicked => { root.sheet-mode(true); }
                             }
                         }
-                        if root.dl-type == 3: VerticalLayout {
+                        if !root.sheet-multi && root.dl-type == 3: VerticalLayout {
                             SheetSubtitle { text: "Template selection"; }
                             Flickable {
                                 height: 40px;
@@ -1779,8 +1876,8 @@ export component App inherits Window {
                                 padding-top: 16px;
                                 spacing: 8px;
                                 if root.has-cookie-profiles: SheetChip { text: "Cookies"; selected: root.opt-cookies; check: false; clicked => { root.cookie-quick-open = true; } }
-                                SheetChip { text: "Download subtitles"; selected: root.opt-subs; check: false; enabled: root.dl-type != 3; clicked => { root.sheet-chip("subtitle"); } }
-                                SheetChip { text: "Save thumbnail"; selected: root.opt-thumb; check: false; enabled: root.dl-type != 3; clicked => { root.sheet-chip("thumbnail"); } }
+                                SheetChip { text: "Download subtitles"; selected: root.opt-subs; check: false; enabled: root.sheet-multi || root.dl-type != 3; clicked => { root.sheet-chip("subtitle"); } }
+                                SheetChip { text: "Save thumbnail"; selected: root.opt-thumb; check: false; enabled: root.sheet-multi || root.dl-type != 3; clicked => { root.sheet-chip("thumbnail"); } }
                             }
                         }
                     }
@@ -1793,9 +1890,9 @@ export component App inherits Window {
                         alignment: end;
                         Btn { text: "Cancel"; has-icon: true; icon: @image-url("icons/m/outlined_cancel.svg"); clicked => { root.close-sheet(); } }
                         Btn {
-                            text: root.dl-type == 3 ? "Start" : (root.dl-type == 2 || root.use-fmt) ? "Continue" : "Download";
+                            text: root.sheet-multi ? "Download" : root.dl-type == 3 ? "Start" : (root.dl-type == 2 || root.use-fmt) ? "Continue" : "Download";
                             has-icon: true;
-                            icon: root.dl-type == 3 ? @image-url("icons/m/filled_download_done.svg") : (root.dl-type == 2 || root.use-fmt) ? @image-url("icons/m/filled_arrow_forward.svg") : @image-url("icons/m/outlined_file_download.svg");
+                            icon: root.sheet-multi ? @image-url("icons/m/outlined_file_download.svg") : root.dl-type == 3 ? @image-url("icons/m/filled_download_done.svg") : (root.dl-type == 2 || root.use-fmt) ? @image-url("icons/m/filled_arrow_forward.svg") : @image-url("icons/m/outlined_file_download.svg");
                             primary: true;
                             clicked => { root.sheet-go(); }
                         }
@@ -2406,6 +2503,91 @@ export component App inherits Window {
         HorizontalLayout {
             alignment: end;
             TextBtn { text: "Done"; clicked => { root.cookie-quick-open = false; } }
+        }
+    }
+
+    // URLSelectionDialog (InputUrlDialog.kt)
+    Dialog {
+        open: root.multi-url-open;
+        title: "Select from " + root.clip-url-count + " links";
+        icon: @image-url("icons/m/outlined_add_link.svg");
+        has-icon: true;
+        dismissed => { root.multi-url-open = false; }
+        Rectangle { height: 1px; background: Theme.border; }
+        Flickable {
+            height: min(clip-list.preferred-height, 300px);
+            content-height: clip-list.preferred-height;
+            clip-list := VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                for u[i] in root.clip-urls: Rectangle {
+                    min-height: 48px;
+                    background: cua.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 12px;
+                        VerticalLayout { alignment: center; Checkbox { on: u.selected; } }
+                        Text { horizontal-stretch: 1; text: u.url; color: Theme.text; font-size: 13px; wrap: word-wrap; max-height: 36px; overflow: elide; vertical-alignment: center; }
+                    }
+                    cua := TouchArea { clicked => { root.clip-url-toggle(i); } }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        Rectangle {
+            height: 44px;
+            background: caa.pressed ? Theme.surface-hi : transparent;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout { alignment: center; Checkbox { on: root.clip-all-selected; } }
+                Text { text: "Select all"; color: Theme.text; font-size: 14px; vertical-alignment: center; }
+            }
+            caa := TouchArea { clicked => { root.clip-url-toggle-all(); } }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            Btn { text: "Cancel"; clicked => { root.multi-url-open = false; } }
+            Btn { text: "Continue"; primary: true; has-icon: true; icon: @image-url("icons/m/outlined_arrow_forward.svg"); enabled: root.clip-any-selected; clicked => { root.clip-url-confirm(); } }
+        }
+    }
+
+    // SavedUrlDialogImpl (InputUrlDialog.kt)
+    Dialog {
+        open: root.saved-url-open;
+        title: "Saved links";
+        icon: @image-url("icons/m/outlined_link.svg");
+        has-icon: true;
+        dismissed => { root.saved-url-open = false; }
+        Rectangle { height: 1px; background: Theme.border; }
+        Flickable {
+            height: min(saved-list.preferred-height, 300px);
+            content-height: saved-list.preferred-height;
+            saved-list := VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                for u[i] in root.saved-urls: Rectangle {
+                    min-height: 48px;
+                    background: sua.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 12px;
+                        VerticalLayout { alignment: center; Radio { on: u.selected; } }
+                        Text { horizontal-stretch: 1; text: u.url; color: Theme.text; font-size: 13px; wrap: word-wrap; max-height: 36px; overflow: elide; vertical-alignment: center; }
+                        IconButton { source: @image-url("icons/m/outlined_delete.svg"); tint: Theme.muted; y: (parent.height - self.height) / 2; clicked => { root.saved-url-remove(i); } }
+                    }
+                    sua := TouchArea { width: parent.width - 48px; clicked => { root.saved-url-select(i); } }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            Btn { text: "Cancel"; clicked => { root.saved-url-open = false; } }
+            Btn { text: "Continue"; primary: true; has-icon: true; icon: @image-url("icons/m/outlined_arrow_forward.svg"); enabled: root.saved-has-sel; clicked => { root.saved-url-confirm(); } }
         }
     }
 

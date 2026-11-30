@@ -5,7 +5,7 @@ use crate::queue::{self, Action, DState};
 use crate::settings::{self, template_has, template_toggle, CookieProfile, Kind, Settings, Template, DEFS};
 use crate::history::{self, Entry, Filter, History};
 use crate::formats::Selection;
-use crate::{platform, text, theme, update, App, CmdTaskItem, CookieProfileItem, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
+use crate::{platform, text, theme, update, App, CmdTaskItem, CookieProfileItem, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, UrlCheckItem, APP_VERSION};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -156,6 +156,9 @@ struct Shared {
     cmd_ctls: Mutex<HashMap<i32, Arc<TaskCtl>>>,
     cmd_next_id: AtomicI32,
     editing_cookie: Mutex<Option<u32>>,
+    sheet_urls: Mutex<Vec<String>>,
+    clip_urls: Mutex<Vec<(String, bool)>>,
+    saved_sel: Mutex<Option<usize>>,
 }
 
 impl Shared {
@@ -793,6 +796,9 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         cmd_ctls: Mutex::new(HashMap::new()),
         cmd_next_id: AtomicI32::new(1),
         editing_cookie: Mutex::new(None),
+        sheet_urls: Mutex::new(Vec::new()),
+        clip_urls: Mutex::new(Vec::new()),
+        saved_sel: Mutex::new(None),
     });
 
     platform::notifications_init();
@@ -802,6 +808,8 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     ui.set_templates(model::<TemplateItem>(vec![]));
     ui.set_cmd_tasks(model::<CmdTaskItem>(vec![]));
     ui.set_cookie_profiles(model::<CookieProfileItem>(vec![]));
+    ui.set_clip_urls(model::<UrlCheckItem>(vec![]));
+    ui.set_saved_urls(model::<UrlCheckItem>(vec![]));
 
     restore_backup(&ui, &sh);
     wire_theme(&ui, &sh);
@@ -1016,40 +1024,249 @@ fn fetch_playlist(ui: &App, sh: &Sh, url: &str) {
     });
 }
 
+fn dedup_urls(raw: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for u in text::find_urls(raw, false) {
+        if seen.insert(u.clone()) {
+            out.push(u);
+        }
+    }
+    out
+}
+
+fn refresh_input_chips(ui: &App, sh: &Shared) {
+    let url = ui.get_input_url().trim().to_string();
+    let st = sh.settings.lock().unwrap();
+    let can_save = !url.is_empty() && !st.saved_links.iter().any(|s| s == &url);
+    ui.set_input_can_save(can_save);
+    ui.set_has_saved_urls(!st.saved_links.is_empty());
+}
+
+fn refresh_clip_urls(ui: &App, sh: &Shared) {
+    let list = sh.clip_urls.lock().unwrap();
+    let rows: Vec<UrlCheckItem> = list.iter().map(|(u, sel)| UrlCheckItem { url: u.clone().into(), selected: *sel }).collect();
+    let any = list.iter().any(|(_, sel)| *sel);
+    let all = !list.is_empty() && list.iter().all(|(_, sel)| *sel);
+    ui.set_clip_url_count(list.len() as i32);
+    ui.set_clip_urls(model(rows));
+    ui.set_clip_any_selected(any);
+    ui.set_clip_all_selected(all);
+}
+
+fn refresh_saved_urls(ui: &App, sh: &Shared) {
+    let sel = *sh.saved_sel.lock().unwrap();
+    let links = sh.settings.lock().unwrap().saved_links.clone();
+    let rows: Vec<UrlCheckItem> = links
+        .iter()
+        .enumerate()
+        .map(|(i, u)| UrlCheckItem { url: u.clone().into(), selected: sel == Some(i) })
+        .collect();
+    ui.set_has_saved_urls(!links.is_empty());
+    ui.set_saved_urls(model(rows));
+    ui.set_saved_has_sel(sel.map(|i| i < links.len()).unwrap_or(false));
+    if links.is_empty() {
+        ui.set_saved_url_open(false);
+    }
+}
+
+fn proceed_with_urls(ui: &App, s: &Sh, urls: Vec<String>) {
+    let urls: Vec<String> = urls.into_iter().map(|u| u.trim().to_string()).filter(|u| !u.is_empty()).collect();
+    if urls.is_empty() {
+        toast(ui, "The link cannot be empty");
+        return;
+    }
+    *s.sheet_urls.lock().unwrap() = urls.clone();
+    ui.set_url(urls[0].clone().into());
+    refresh_templates(ui, s);
+    if !s.settings.lock().unwrap().on("configure") {
+        ui.set_sheet_open(false);
+        for u in &urls {
+            begin_download(ui, s, u, None, None);
+        }
+        return;
+    }
+    let multi = urls.len() > 1;
+    ui.set_sheet_multi(multi);
+    ui.set_sheet_input(false);
+    // Config: the saved type (only when "Use previous selection") and format selection
+    {
+        let st = s.settings.lock().unwrap();
+        let prev = st.get("download_type_init") == "Use previous selection";
+        let t = st.get("download_type").parse::<i32>().unwrap_or(1);
+        ui.set_dl_types4(st.use_custom_command);
+        ui.set_use_fmt(!multi && st.on("format_selection"));
+        drop(st);
+        if multi {
+            set_sheet_type(ui, if t == 0 { 0 } else { 1 });
+        } else {
+            set_sheet_type(ui, if prev { t } else { -1 });
+        }
+    }
+    ui.set_extra_open(false);
+    ui.set_sheet_loading(false);
+    ui.set_sheet_error("".into());
+    refresh_sheet(ui, s);
+    ui.set_sheet_open(true);
+}
+
 fn wire_sheet(ui: &App, sh: &Sh) {
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_open_sheet(move |url| {
+        let ui = weak.unwrap();
         let url = url.trim().to_string();
         if url.is_empty() {
+            let clip_list = platform::paste_text().map(|c| dedup_urls(&c)).unwrap_or_default();
+            *s.clip_urls.lock().unwrap() = clip_list.into_iter().map(|u| (u, true)).collect();
+            refresh_clip_urls(&ui, &s);
+            ui.set_input_url("".into());
+            refresh_input_chips(&ui, &s);
+            ui.set_sheet_multi(false);
+            ui.set_sheet_input(true);
+            ui.set_sheet_loading(false);
+            ui.set_sheet_error("".into());
+            ui.set_sheet_open(true);
             return;
         }
+        proceed_with_urls(&ui, &s, vec![url]);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_input_url_changed(move || refresh_input_chips(&weak.unwrap(), &s));
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_input_paste_first(move || {
         let ui = weak.unwrap();
-        refresh_templates(&ui, &s);
-        if !s.settings.lock().unwrap().on("configure") {
-            begin_download(&ui, &s, &url, None, None);
-            return;
+        let first = s.clip_urls.lock().unwrap().first().map(|(u, _)| u.clone());
+        if let Some(u) = first {
+            ui.set_input_url(u.into());
+            refresh_input_chips(&ui, &s);
         }
-        // Config: the saved type (only when "Use previous selection") and format selection
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_input_open_multi(move || {
+        let ui = weak.unwrap();
         {
-            let st = s.settings.lock().unwrap();
-            let prev = st.get("download_type_init") == "Use previous selection";
-            let t = st.get("download_type").parse::<i32>().unwrap_or(1);
-            ui.set_dl_types4(st.use_custom_command);
-            ui.set_use_fmt(st.on("format_selection"));
-            drop(st);
-            set_sheet_type(&ui, if prev { t } else { -1 });
+            let mut list = s.clip_urls.lock().unwrap();
+            for (_, sel) in list.iter_mut() {
+                *sel = true;
+            }
         }
-        ui.set_extra_open(false);
-        ui.set_sheet_loading(false);
-        ui.set_sheet_error("".into());
-        refresh_sheet(&ui, &s);
-        ui.set_sheet_open(true);
+        refresh_clip_urls(&ui, &s);
+        ui.set_multi_url_open(true);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_input_save_or_open(move || {
+        let ui = weak.unwrap();
+        let url = ui.get_input_url().trim().to_string();
+        let can_save = {
+            let mut st = s.settings.lock().unwrap();
+            if !url.is_empty() && !st.saved_links.iter().any(|x| x == &url) {
+                st.saved_links.push(url);
+                true
+            } else {
+                false
+            }
+        };
+        if can_save {
+            s.save();
+            refresh_input_chips(&ui, &s);
+        } else {
+            *s.saved_sel.lock().unwrap() = None;
+            refresh_saved_urls(&ui, &s);
+            ui.set_saved_url_open(true);
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_input_proceed(move || {
+        let ui = weak.unwrap();
+        let url = ui.get_input_url().to_string();
+        proceed_with_urls(&ui, &s, vec![url]);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_clip_url_toggle(move |i| {
+        let ui = weak.unwrap();
+        if let Some((_, sel)) = s.clip_urls.lock().unwrap().get_mut(i as usize) {
+            *sel = !*sel;
+        }
+        refresh_clip_urls(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_clip_url_toggle_all(move || {
+        let ui = weak.unwrap();
+        {
+            let mut list = s.clip_urls.lock().unwrap();
+            let all = !list.is_empty() && list.iter().all(|(_, sel)| *sel);
+            for (_, sel) in list.iter_mut() {
+                *sel = !all;
+            }
+        }
+        refresh_clip_urls(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_clip_url_confirm(move || {
+        let ui = weak.unwrap();
+        let picked: Vec<String> = s
+            .clip_urls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, sel)| *sel)
+            .map(|(u, _)| u.clone())
+            .collect();
+        ui.set_multi_url_open(false);
+        proceed_with_urls(&ui, &s, picked);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_saved_url_select(move |i| {
+        let ui = weak.unwrap();
+        *s.saved_sel.lock().unwrap() = Some(i as usize);
+        refresh_saved_urls(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_saved_url_remove(move |i| {
+        let ui = weak.unwrap();
+        let idx = i as usize;
+        {
+            let mut st = s.settings.lock().unwrap();
+            if idx < st.saved_links.len() {
+                st.saved_links.remove(idx);
+            }
+        }
+        *s.saved_sel.lock().unwrap() = None;
+        s.save();
+        refresh_saved_urls(&ui, &s);
+        refresh_input_chips(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_saved_url_confirm(move || {
+        let ui = weak.unwrap();
+        let picked = s
+            .saved_sel
+            .lock()
+            .unwrap()
+            .and_then(|i| s.settings.lock().unwrap().saved_links.get(i).cloned());
+        ui.set_saved_url_open(false);
+        if let Some(u) = picked {
+            proceed_with_urls(&ui, &s, vec![u]);
+        }
     });
 
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_close_sheet(move || {
         s.probe_gen.fetch_add(1, Ordering::SeqCst);
         let ui = weak.unwrap();
+        ui.set_sheet_input(false);
+        ui.set_sheet_multi(false);
         ui.set_sheet_loading(false);
         ui.set_sheet_error("".into());
         ui.set_sheet_open(false);
@@ -1188,27 +1405,46 @@ fn wire_sheet(ui: &App, sh: &Sh) {
 
 /// The three buttons of `ActionButtons`: save the config, then Start (command), Continue (fetch) or Download.
 fn sheet_go(ui: &App, s: &Sh) {
-    let url = ui.get_url().trim().to_string();
+    let urls = {
+        let v = s.sheet_urls.lock().unwrap().clone();
+        if v.is_empty() {
+            let u = ui.get_url().trim().to_string();
+            if u.is_empty() { Vec::new() } else { vec![u] }
+        } else {
+            v
+        }
+    };
     let t = ui.get_dl_type();
-    if url.is_empty() || t < 0 || (t == 3 && !ui.get_dl_types4()) {
+    if urls.is_empty() || t < 0 || (!ui.get_sheet_multi() && t == 3 && !ui.get_dl_types4()) {
         return;
     }
     {
         let mut st = s.settings.lock().unwrap();
         st.set("download_type", t.to_string());
-        st.set("format_selection", if ui.get_use_fmt() { "1" } else { "0" });
+        if !ui.get_sheet_multi() {
+            st.set("format_selection", if ui.get_use_fmt() { "1" } else { "0" });
+        }
     }
     s.save();
+    if urls.len() > 1 {
+        ui.set_sheet_open(false);
+        ui.set_sheet_multi(false);
+        for u in &urls {
+            begin_download(ui, s, u, None, None);
+        }
+        return;
+    }
+    let url = &urls[0];
     match t {
         3 => {
             ui.set_sheet_open(false);
-            begin_download(ui, s, &url, None, None);
+            begin_download(ui, s, url, None, None);
         }
-        2 => fetch_playlist(ui, s, &url),
-        _ if ui.get_use_fmt() => open_formats(ui, s, &url, t == 0),
+        2 => fetch_playlist(ui, s, url),
+        _ if ui.get_use_fmt() => open_formats(ui, s, url, t == 0),
         _ => {
             ui.set_sheet_open(false);
-            begin_download(ui, s, &url, None, None);
+            begin_download(ui, s, url, None, None);
         }
     }
 }
@@ -3887,5 +4123,12 @@ mod tests {
         let sorted = sorted_cmd_tasks(&map);
         let states: Vec<i32> = sorted.iter().map(|t| t.state).collect();
         assert_eq!(states, vec![CMD_RUNNING, CMD_ERROR, CMD_CANCELED, CMD_FINISHED]);
+    }
+
+    #[test]
+    fn dedup_urls_preserves_order_and_removes_duplicates() {
+        let raw = "first https://a.com/1 and https://b.com/2 then https://a.com/1 again";
+        assert_eq!(dedup_urls(raw), vec!["https://a.com/1", "https://b.com/2"]);
+        assert!(dedup_urls("nothing here").is_empty());
     }
 }
