@@ -80,9 +80,9 @@ jobs:
         with:
           key: android
 
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
+      # Built from source: the prebuilt download of cargo-ndk is not reliable. rust-cache keeps it.
+      - name: Install cargo-ndk
+        run: command -v cargo-ndk >/dev/null || cargo install cargo-ndk --locked
 
       - name: Build the native library (Rust + Slint)
         run: |
