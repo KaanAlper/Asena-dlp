@@ -22,7 +22,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/common/motion/MaterialSharedAxis.kt` (212 lines)
 - [ ] `ui/common/motion/MotionConstants.kt` (27 lines)
 - [ ] `ui/common/Route.kt` (41 lines)
-- [ ] `ui/component/ActionSheetItems.kt` (138 lines)
+- [x] `ui/component/ActionSheetItems.kt` (138 lines)
 - [ ] `ui/component/Buttons.kt` (207 lines)
 - [ ] `ui/component/Chips.kt` (237 lines)
 - [ ] `ui/component/CommonComponents.kt` (22 lines)
@@ -52,7 +52,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/download/MeteredNetworkDialog.kt` (60 lines)
 - [ ] `ui/page/download/NotificationPermissionDialog.kt` (39 lines)
 - [x] `ui/page/download/PlaylistSelectionDialog.kt` (115 lines)
-- [ ] `ui/page/downloadv2/ActionSheet.kt` (517 lines)
+- [x] `ui/page/downloadv2/ActionSheet.kt` (517 lines)
 - [~] `ui/page/downloadv2/configure/DownloadDialogV2.kt` (1177 lines) — type chips/segmented, Preset+Custom cards, ConfigurePagePlaylistVariant (multi-link), additional settings (Cookies + CookiesQuickSettingsDialog, Subtitles, Thumbnail), action buttons, scrollable error page, quick dialogs
 - [~] `ui/page/downloadv2/configure/DownloadDialogViewModel.kt` (236 lines)
 - [~] `ui/page/downloadv2/configure/FormatPage.kt` (1089 lines) — missing: clip range slider, split by chapter, thumbnail dialog, abs hint

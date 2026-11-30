@@ -160,3 +160,10 @@ export struct UrlCheckItem {
     url: string,
     selected: bool,
 }
+
+export struct ActionInfoRow {
+    // 0 file_download, 1 video_file, 2 audio_file, 3 link
+    kind: int,
+    title: string,
+    desc: string,
+}

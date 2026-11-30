@@ -5,7 +5,7 @@ use crate::queue::{self, Action, DState};
 use crate::settings::{self, template_has, template_toggle, CookieProfile, Kind, Settings, Template, DEFS};
 use crate::history::{self, Entry, Filter, History};
 use crate::formats::Selection;
-use crate::{platform, text, theme, update, App, CmdTaskItem, CookieProfileItem, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, UrlCheckItem, APP_VERSION};
+use crate::{platform, text, theme, update, App, ActionInfoRow, CmdTaskItem, CookieProfileItem, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, UrlCheckItem, APP_VERSION};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -810,6 +810,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     ui.set_cookie_profiles(model::<CookieProfileItem>(vec![]));
     ui.set_clip_urls(model::<UrlCheckItem>(vec![]));
     ui.set_saved_urls(model::<UrlCheckItem>(vec![]));
+    ui.set_menu_info(model::<ActionInfoRow>(vec![]));
 
     restore_backup(&ui, &sh);
     wire_theme(&ui, &sh);
@@ -2762,8 +2763,71 @@ fn wire_history(ui: &App, sh: &Sh) {
     });
 }
 
+fn build_action_info(sh: &Shared, id: i32, duration: &str) -> Vec<ActionInfoRow> {
+    let meta = sh.meta.lock().unwrap().get(&id).cloned().unwrap_or_default();
+    let info = sh.infos.lock().unwrap().get(&id).cloned();
+    let file_size = sh
+        .files
+        .lock()
+        .unwrap()
+        .get(&id)
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let mut rows = Vec::new();
+    let mut summary = Vec::new();
+    if !duration.is_empty() {
+        summary.push(duration.to_string());
+    }
+    if file_size > 0 {
+        summary.push(history::file_size_text(file_size));
+    }
+    if !summary.is_empty() {
+        rows.push(ActionInfoRow { kind: 0, title: "Download".into(), desc: summary.join(" · ").into() });
+    }
+    if let Some(vi) = &info {
+        let req: Vec<engine::Format> = vi
+            .requested_formats
+            .as_ref()
+            .map(|v| v.iter().map(engine::Format::from_json).collect())
+            .unwrap_or_default();
+        let mut vi_idx = 0usize;
+        let mut au_idx = 0usize;
+        for f in &req {
+            if f.has_video() {
+                vi_idx += 1;
+                let (l1, l2) = f.lines(vi.duration.unwrap_or(0.0));
+                let desc = [l1, l2].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                rows.push(ActionInfoRow {
+                    kind: 1,
+                    title: format!("Video #{vi_idx}: {}", f.format).into(),
+                    desc: desc.into(),
+                });
+            }
+            if f.has_audio() {
+                au_idx += 1;
+                let (l1, l2) = f.lines(vi.duration.unwrap_or(0.0));
+                let desc = [l1, l2].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                rows.push(ActionInfoRow {
+                    kind: 2,
+                    title: format!("Audio #{au_idx}: {}", f.format).into(),
+                    desc: desc.into(),
+                });
+            }
+        }
+    }
+    let extractor = info
+        .as_ref()
+        .and_then(|v| v.extractor_key.clone().or_else(|| v.extractor.clone()))
+        .unwrap_or_else(|| "URL".into());
+    if !meta.url.is_empty() {
+        rows.push(ActionInfoRow { kind: 3, title: extractor.into(), desc: meta.url.into() });
+    }
+    rows
+}
+
 fn wire_tasks(ui: &App, sh: &Sh) {
-    let (weak, _s) = (ui.as_weak(), sh.clone());
+    let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_task_menu(move |id| {
         let ui = weak.unwrap();
         if id < 0 {
@@ -2772,8 +2836,14 @@ fn wire_tasks(ui: &App, sh: &Sh) {
         }
         let m = ui.get_tasks();
         if let Some(t) = (0..m.row_count()).filter_map(|i| m.row_data(i)).find(|t| t.id == id) {
+            let has_thumb = s.thumb_urls.lock().unwrap().get(&id).map(|u| !u.is_empty()).unwrap_or(false);
+            let rows = build_action_info(&s, id, &t.duration);
             ui.set_menu_title(t.title);
+            ui.set_menu_author(t.uploader);
             ui.set_menu_state(t.state);
+            ui.set_menu_detail(t.detail);
+            ui.set_menu_has_thumb(has_thumb);
+            ui.set_menu_info(model(rows));
             ui.set_menu_task(id);
         }
     });
@@ -2799,6 +2869,27 @@ fn wire_tasks(ui: &App, sh: &Sh) {
                 toast(&ui, "Link copied");
             }
             4 => platform::open_url(&meta.url),
+            6 => {
+                let file = s.files.lock().unwrap().get(&id).cloned();
+                match file.map(|f| platform::share_file(std::path::Path::new(&f))) {
+                    Some(Ok(())) => {}
+                    Some(Err(e)) => toast(&ui, &e),
+                    None => toast(&ui, "File unavailable"),
+                }
+            }
+            7 => {
+                let detail = ui.get_menu_detail().to_string();
+                let report = format!("Asena {}\nURL: {}\n{}", crate::APP_VERSION, meta.url, detail);
+                platform::copy_text(&report);
+                toast(&ui, "Error report copied to clipboard");
+            }
+            8 => {
+                if let Some(u) = s.thumb_urls.lock().unwrap().get(&id).cloned() {
+                    if !u.is_empty() {
+                        platform::open_url(&u);
+                    }
+                }
+            }
             _ => {
                 if s.states.lock().unwrap().get(&id).map(|st| st.is_working()).unwrap_or(false) {
                     cancel_task(&s, &ui.as_weak(), id);

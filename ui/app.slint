@@ -1,7 +1,7 @@
-import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem } from "theme.slint";
+import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem, ActionInfoRow } from "theme.slint";
 import { Palette } from "std-widgets.slint";
 import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Radio, Checkbox, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
-export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem }
+export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem, ActionInfoRow }
 
 /// Seal's VideoCardV2: a Card with the thumbnail on top (state label, action button, duration over it),
 /// then title, uploader and the more button.
@@ -363,21 +363,33 @@ component ChoiceCard inherits Rectangle {
     }
 }
 
-component MenuItem inherits Rectangle {
+/// ActionSheetPrimaryButton (ActionSheetItems.kt): 80x64 pill circle + 24dp icon + label below.
+component ActionPillBtn inherits Rectangle {
     in property <string> text;
-    in property <bool> danger: false;
+    in property <image> icon;
+    in property <color> bg: transparent;
+    in property <color> fg: Theme.text;
+    in property <bool> outlined: false;
     callback clicked();
-    height: 52px;
-    background: ta.pressed ? Theme.surface-hi : transparent;
-    Text {
-        x: 20px;
-        text: root.text;
-        color: root.danger ? Theme.danger : Theme.text;
-        font-size: 16px;
-        vertical-alignment: center;
-        height: parent.height;
+    width: max(96px, lbl.preferred-width + 16px);
+    height: 104px;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 8px;
+        alignment: center;
+        Rectangle {
+            width: 80px;
+            height: 64px;
+            x: (parent.width - self.width) / 2;
+            border-radius: 32px;
+            border-width: root.outlined ? 1px : 0px;
+            border-color: Theme.outline;
+            background: pa.pressed ? Theme.surface-hi : root.bg;
+            Image { source: root.icon; colorize: root.fg; width: 24px; height: 24px; x: 28px; y: 20px; }
+        }
+        lbl := Text { text: root.text; color: Theme.text; font-size: 12px; font-weight: 500; horizontal-alignment: center; }
     }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    pa := TouchArea { clicked => { root.clicked(); } }
 }
 
 component Dialog inherits Rectangle {
@@ -431,7 +443,11 @@ export component App inherits Window {
     in-out property <int> filter: 0;
     in-out property <int> menu-task: -1;
     in property <string> menu-title;
+    in property <string> menu-author;
     in property <int> menu-state: 0;
+    in property <string> menu-detail;
+    in property <bool> menu-has-thumb: false;
+    in property <[ActionInfoRow]> menu-info;
 
     // ----- download sheet -----
     in-out property <bool> sheet-open: false;
@@ -1984,27 +2000,148 @@ export component App inherits Window {
         }
     }
 
-    // =================== task menu ===================
+    // =================== task action sheet (ActionSheet.kt) ===================
     Modal { open: root.menu-task >= 0; dismissed => { root.task-menu(-1); } }
     Rectangle {
+        visible: root.menu-task >= 0;
         width: parent.width;
-        height: menu-content.preferred-height + 8px;
+        height: min(menu-content.preferred-height + 12px, parent.height * 0.85);
         y: root.menu-task >= 0 ? parent.height - self.height : parent.height;
         animate y { duration: 200ms; easing: ease-out; }
         background: Theme.surface;
         border-top-left-radius: Theme.r-dialog;
         border-top-right-radius: Theme.r-dialog;
         TouchArea { }
-        menu-content := VerticalLayout {
-            padding-top: 14px;
-            padding-bottom: 14px;
-            HorizontalLayout { padding-left: 20px; padding-right: 20px; height: 30px; Text { text: root.menu-title; color: Theme.muted; font-size: 13px; overflow: elide; vertical-alignment: center; } }
-            if root.menu-state == 0 || root.menu-state == 4 || root.menu-state == 5: MenuItem { text: "Cancel"; clicked => { root.task-action(root.menu-task, 0); } }
-            if root.menu-state == 2 || root.menu-state == 3: MenuItem { text: "Resume"; clicked => { root.task-action(root.menu-task, 1); } }
-            if root.menu-state == 1: MenuItem { text: "Open file"; clicked => { root.task-action(root.menu-task, 2); } }
-            MenuItem { text: "Copy link"; clicked => { root.task-action(root.menu-task, 3); } }
-            MenuItem { text: "Open link"; clicked => { root.task-action(root.menu-task, 4); } }
-            if root.menu-state != 0 && root.menu-state != 4 && root.menu-state != 5: MenuItem { text: "Remove"; danger: true; clicked => { root.task-action(root.menu-task, 5); } }
+        Flickable {
+            content-height: menu-content.preferred-height;
+            menu-content := VerticalLayout {
+                width: parent.width;
+                padding-top: 10px;
+                padding-bottom: 24px;
+                alignment: start;
+                Rectangle {
+                    height: 14px;
+                    Rectangle { width: 36px; height: 4px; background: Theme.border; border-radius: 2px; }
+                }
+                // Title + Author + State
+                VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 8px;
+                    spacing: 2px;
+                    Text { text: root.menu-title; color: Theme.text; font-size: 14px; font-weight: 500; wrap: word-wrap; }
+                    if root.menu-author != "": Text { text: root.menu-author; color: Theme.muted; font-size: 12px; overflow: elide; }
+                    Rectangle { height: 6px; }
+                    Text {
+                        text: root.menu-state == 0 ? "Downloading" : root.menu-state == 1 ? "Downloaded" : root.menu-state == 2 ? (root.menu-detail != "" ? "Error: " + root.menu-detail : "Error") : root.menu-state == 3 ? "Canceled" : root.menu-state == 4 ? "Enqueued" : "Fetching video info";
+                        color: root.menu-state == 2 ? Theme.danger : Theme.accent;
+                        font-size: 12px;
+                        font-weight: 500;
+                        wrap: word-wrap;
+                    }
+                }
+                // Horizontal scrollable ActionButtons
+                Flickable {
+                    height: 124px;
+                    content-width: action-row.preferred-width;
+                    action-row := HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 12px;
+                        spacing: 0px;
+                        alignment: start;
+                        if root.menu-state == 3 || root.menu-state == 2: ActionPillBtn {
+                            icon: @image-url("icons/m/outlined_restart_alt.svg");
+                            text: "Resume";
+                            bg: Theme.tertiary-container;
+                            fg: Theme.text;
+                            clicked => { root.task-action(root.menu-task, 1); }
+                        }
+                        if root.menu-state == 1: ActionPillBtn {
+                            icon: @image-url("icons/m/round_play_arrow.svg");
+                            text: "Open file";
+                            bg: Theme.accent-bg;
+                            fg: Theme.on-accent-container;
+                            clicked => { root.task-action(root.menu-task, 2); }
+                        }
+                        if root.menu-state == 1: ActionPillBtn {
+                            icon: @image-url("icons/m/round_share.svg");
+                            text: "Share";
+                            bg: Theme.secondary-container;
+                            fg: Theme.on-secondary-container;
+                            clicked => { root.task-action(root.menu-task, 6); }
+                        }
+                        if root.menu-state == 2: ActionPillBtn {
+                            icon: @image-url("icons/m/outlined_error_outline.svg");
+                            text: "Copy report";
+                            bg: Theme.danger;
+                            fg: Theme.on-accent;
+                            clicked => { root.task-action(root.menu-task, 7); }
+                        }
+                        if root.menu-state == 0 || root.menu-state == 4 || root.menu-state == 5: ActionPillBtn {
+                            icon: @image-url("icons/m/outlined_cancel.svg");
+                            text: "Cancel";
+                            bg: Theme.surface-hi;
+                            fg: Theme.text;
+                            clicked => { root.task-action(root.menu-task, 0); }
+                        }
+                        if root.menu-state == 1 || root.menu-state == 2 || root.menu-state == 3: ActionPillBtn {
+                            icon: @image-url("icons/m/outlined_delete.svg");
+                            text: "Delete";
+                            outlined: true;
+                            clicked => { root.task-action(root.menu-task, 5); }
+                        }
+                        ActionPillBtn {
+                            icon: @image-url("icons/m/outlined_content_copy.svg");
+                            text: "Copy link";
+                            outlined: true;
+                            clicked => { root.task-action(root.menu-task, 3); }
+                        }
+                        ActionPillBtn {
+                            icon: @image-url("icons/m/outlined_open_in_new.svg");
+                            text: "Open link";
+                            outlined: true;
+                            clicked => { root.task-action(root.menu-task, 4); }
+                        }
+                        if root.menu-has-thumb: ActionPillBtn {
+                            icon: @image-url("icons/m/outlined_image.svg");
+                            text: "Thumbnail";
+                            outlined: true;
+                            clicked => { root.task-action(root.menu-task, 8); }
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+                // Media info (ActionSheetInfo)
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-top: 20px;
+                    padding-bottom: 8px;
+                    Text { text: "Media info"; color: Theme.text; font-size: 16px; font-weight: 500; }
+                }
+                for row in root.menu-info: HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    spacing: 20px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            width: 24px;
+                            height: 24px;
+                            colorize: Theme.muted;
+                            source: row.kind == 1 ? @image-url("icons/m/outlined_video_file.svg") : row.kind == 2 ? @image-url("icons/m/outlined_audio_file.svg") : row.kind == 3 ? @image-url("icons/m/outlined_link.svg") : @image-url("icons/m/outlined_file_download.svg");
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Text { text: row.title; color: Theme.text; font-size: 14px; font-weight: 500; wrap: word-wrap; }
+                        if row.desc != "": Text { text: row.desc; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                    }
+                }
+            }
         }
     }
 
