@@ -6,7 +6,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `database/backup/Backup.kt` (13 lines)
 - [ ] `database/backup/BackupUtil.kt` (65 lines)
 - [ ] `database/objects/CommandTemplate.kt` (13 lines)
-- [ ] `database/objects/CookieProfile.kt` (13 lines)
+- [x] `database/objects/CookieProfile.kt` (13 lines)
 - [ ] `database/objects/DownloadedVideoInfo.kt` (31 lines)
 - [ ] `database/objects/OptionShortcut.kt` (9 lines)
 - [ ] `database/VideoInfoDao.kt` (90 lines)
@@ -53,7 +53,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/download/NotificationPermissionDialog.kt` (39 lines)
 - [x] `ui/page/download/PlaylistSelectionDialog.kt` (115 lines)
 - [ ] `ui/page/downloadv2/ActionSheet.kt` (517 lines)
-- [~] `ui/page/downloadv2/configure/DownloadDialogV2.kt` (1177 lines) — type chips/segmented, Preset+Custom cards, additional settings (cookies chip needs cookie profiles), action buttons, error page, quick dialogs
+- [~] `ui/page/downloadv2/configure/DownloadDialogV2.kt` (1177 lines) — type chips/segmented, Preset+Custom cards, additional settings (Cookies + CookiesQuickSettingsDialog, Subtitles, Thumbnail), action buttons, error page, quick dialogs
 - [~] `ui/page/downloadv2/configure/DownloadDialogViewModel.kt` (236 lines)
 - [~] `ui/page/downloadv2/configure/FormatPage.kt` (1089 lines) — missing: clip range slider, split by chapter, thumbnail dialog, abs hint
 - [ ] `ui/page/downloadv2/configure/InputUrlDialog.kt` (548 lines)
@@ -84,9 +84,9 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [~] `ui/page/settings/general/YtdlpUpdateDialog.kt` (212 lines) — interval dropdown cycles on tap
 - [x] `ui/page/settings/interaction/InteractionPreferencePage.kt` (78 lines)
 - [x] `ui/page/settings/interaction/InterfaceCustomizationDialogs.kt` (56 lines)
-- [ ] `ui/page/settings/network/CookieProfilesPage.kt` (513 lines)
-- [ ] `ui/page/settings/network/CookiesViewModel.kt` (69 lines)
-- [~] `ui/page/settings/network/NetworkPreferences.kt` (190 lines) — cookie profiles page missing, aria2 library not bundled yet
+- [~] `ui/page/settings/network/CookieProfilesPage.kt` (513 lines) — Use Cookies switch, profile list, CookieGeneratorDialog, Delete/Clear/Help dialogs, CookiesQuickSettingsDialog, User-Agent header & export done (no embedded WebView; Netscape cookies pasted/edited directly or opened in system browser)
+- [x] `ui/page/settings/network/CookiesViewModel.kt` (69 lines)
+- [~] `ui/page/settings/network/NetworkPreferences.kt` (190 lines) — aria2 library not bundled yet
 - [x] `ui/page/settings/network/NetworkSettingDialogs.kt` (188 lines)
 - [ ] `ui/page/settings/network/WebViewPage.kt` (148 lines)
 - [ ] `ui/page/settings/SettingsPage.kt` (245 lines)

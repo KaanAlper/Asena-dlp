@@ -1,7 +1,7 @@
-import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem } from "theme.slint";
+import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem } from "theme.slint";
 import { Palette } from "std-widgets.slint";
 import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Radio, Checkbox, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
-export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem }
+export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem }
 
 /// Seal's VideoCardV2: a Card with the thumbnail on top (state label, action button, duration over it),
 /// then title, uploader and the more button.
@@ -417,7 +417,7 @@ export component App inherits Window {
     default-font-size: 15px;
 
     // 0 home, 1 preference list, 2 command templates, 3 template editor,
-    // 4 playlist, 5 downloads, 6 format selection, 7 running tasks, 8 task log
+    // 4 playlist, 5 downloads, 6 format selection, 7 running tasks, 8 task log, 9 cookie profiles
     in-out property <int> page: 0;
 
     // ----- home -----
@@ -591,6 +591,33 @@ export component App inherits Window {
     in property <[ShortcutItem]> shortcuts;
     in property <bool> use-custom: false;
 
+    // ----- cookies (CookieProfilesPage.kt) -----
+    in property <bool> has-cookie-profiles: false;
+    in-out property <bool> opt-cookies: false;
+    in property <[CookieProfileItem]> cookie-profiles;
+    in property <bool> cookie-enabled: false;
+    in property <bool> cookie-ua: false;
+    in property <string> cookie-summary;
+    in property <bool> cookie-has-data: false;
+    in-out property <bool> cookie-menu-open: false;
+    in-out property <bool> cookie-edit-open: false;
+    in-out property <string> cookie-edit-url;
+    in-out property <string> cookie-edit-content;
+    in-out property <bool> cookie-help-open: false;
+    in-out property <bool> cookie-quick-open: false;
+    callback cookie-toggle();
+    callback cookie-toggle-ua();
+    callback cookie-export();
+    callback cookie-clear-ask();
+    callback cookie-new();
+    callback cookie-edit(int);
+    callback cookie-delete-ask(int);
+    callback cookie-edit-paste();
+    callback cookie-edit-open-url();
+    callback cookie-edit-save();
+    callback cookie-quick-toggle();
+    callback cookie-quick-open-profile(int);
+
     // ----- running tasks & log (TaskListPage.kt, TaskLogPage.kt) -----
     in property <[CmdTaskItem]> cmd-tasks;
     in-out property <bool> cmd-sheet-open: false;
@@ -689,6 +716,166 @@ export component App inherits Window {
     callback docs();
     callback install-update();
     changed tpl-text => { root.template-edited(); }
+
+    // =================== cookie profiles (CookieProfilesPage.kt) ===================
+    if root.page == 9: Rectangle {
+        VerticalLayout {
+            HorizontalLayout {
+                height: 64px;
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 4px;
+                IconButton { source: @image-url("icons/m/outlined_arrow_back.svg"); clicked => { root.cookie-menu-open = false; root.go-back(); } }
+                Text { horizontal-stretch: 1; text: "Cookies"; font-size: 22px; color: Theme.text; vertical-alignment: center; }
+                IconButton { source: @image-url("icons/m/outlined_help_outline.svg"); clicked => { root.cookie-help-open = true; } }
+                IconButton { source: @image-url("icons/m/outlined_more_vert.svg"); clicked => { root.cookie-menu-open = !root.cookie-menu-open; } }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: cookie-list.preferred-height;
+                cookie-list := VerticalLayout {
+                    width: parent.width;
+                    alignment: start;
+                    padding-bottom: 32px;
+                    // PreferenceSwitchWithContainer: Use Cookies
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 8px;
+                        padding-bottom: 12px;
+                        Rectangle {
+                            height: 68px;
+                            border-radius: 28px;
+                            background: root.cookie-enabled ? Theme.accent-bg : Theme.container-high;
+                            HorizontalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                spacing: 12px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: "Use Cookies";
+                                    font-size: 18px;
+                                    font-weight: 500;
+                                    color: root.cookie-enabled ? Theme.on-accent-container : Theme.text;
+                                    vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Switch { on: root.cookie-enabled; }
+                                }
+                            }
+                            TouchArea { clicked => { root.cookie-toggle(); } }
+                        }
+                    }
+                    // Stored CookieProfiles
+                    for p in root.cookie-profiles: Rectangle {
+                        height: 60px;
+                        background: cpa.pressed ? Theme.surface-hi : transparent;
+                        HorizontalLayout {
+                            padding-left: 24px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: p.url;
+                                font-size: 16px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            IconButton {
+                                source: @image-url("icons/m/outlined_delete.svg");
+                                tint: Theme.muted;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.cookie-delete-ask(p.id); }
+                            }
+                        }
+                        cpa := TouchArea {
+                            width: parent.width - 56px;
+                            clicked => { root.cookie-edit(p.id); }
+                            pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.cookie-delete-ask(p.id); } }
+                        }
+                    }
+                    // Generate new cookies row
+                    Rectangle {
+                        height: 60px;
+                        background: ga.pressed ? Theme.surface-hi : transparent;
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            spacing: 16px;
+                            Image { source: @image-url("icons/m/outlined_add.svg"); colorize: Theme.muted; width: 24px; height: 24px; y: (parent.height - self.height) / 2; }
+                            Text { text: "Generate new cookies"; font-size: 16px; color: Theme.text; vertical-alignment: center; }
+                        }
+                        ga := TouchArea { clicked => { root.cookie-new(); } }
+                    }
+                    Rectangle { height: 1px; background: Theme.border; }
+                    HorizontalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 16px;
+                        padding-bottom: 16px;
+                        Text { text: root.cookie-summary; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                    }
+                }
+            }
+        }
+        if root.cookie-menu-open: TouchArea { clicked => { root.cookie-menu-open = false; } }
+        if root.cookie-menu-open: Rectangle {
+            x: parent.width - 236px - 12px;
+            y: 56px;
+            width: 236px;
+            height: 156px;
+            background: Theme.container-high;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                // User-Agent header checkbox item
+                Rectangle {
+                    height: 48px;
+                    background: ua-ta.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        VerticalLayout { alignment: center; Checkbox { on: root.cookie-ua; } }
+                        Text { text: "User-Agent header"; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+                    }
+                    ua-ta := TouchArea { clicked => { root.cookie-menu-open = false; root.cookie-toggle-ua(); } }
+                }
+                // Export to file
+                Rectangle {
+                    height: 48px;
+                    opacity: root.cookie-has-data ? 1.0 : 0.38;
+                    background: ex-ta.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        Image { source: @image-url("icons/m/outlined_file_copy.svg"); colorize: Theme.muted; width: 20px; height: 20px; y: (parent.height - self.height) / 2; }
+                        Text { text: "Export to file"; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+                    }
+                    ex-ta := TouchArea { enabled: root.cookie-has-data; clicked => { root.cookie-menu-open = false; root.cookie-export(); } }
+                }
+                // Clear all cookies
+                Rectangle {
+                    height: 48px;
+                    background: cl-ta.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        Image { source: @image-url("icons/m/outlined_delete_forever.svg"); colorize: Theme.muted; width: 20px; height: 20px; y: (parent.height - self.height) / 2; }
+                        Text { text: "Clear all cookies"; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+                    }
+                    cl-ta := TouchArea { clicked => { root.cookie-menu-open = false; root.cookie-clear-ask(); } }
+                }
+            }
+        }
+    }
 
     // =================== running tasks (TaskListPage.kt) ===================
     if root.page == 7: Rectangle {
@@ -1585,10 +1772,13 @@ export component App inherits Window {
                         }
                         if root.extra-open: Flickable {
                             height: 48px;
-                            HorizontalLayout {
+                            content-width: extra-chips.preferred-width;
+                            extra-chips := HorizontalLayout {
                                 padding-left: 12px;
+                                padding-right: 12px;
                                 padding-top: 16px;
                                 spacing: 8px;
+                                if root.has-cookie-profiles: SheetChip { text: "Cookies"; selected: root.opt-cookies; check: false; clicked => { root.cookie-quick-open = true; } }
                                 SheetChip { text: "Download subtitles"; selected: root.opt-subs; check: false; enabled: root.dl-type != 3; clicked => { root.sheet-chip("subtitle"); } }
                                 SheetChip { text: "Save thumbnail"; selected: root.opt-thumb; check: false; enabled: root.dl-type != 3; clicked => { root.sheet-chip("thumbnail"); } }
                             }
@@ -2116,6 +2306,109 @@ export component App inherits Window {
             TextBtn { text: "Confirm"; clicked => { root.text-accepted(root.text-value); } }
         }
     }
+    // CookieGeneratorDialog (CookieProfilesPage.kt)
+    Dialog {
+        open: root.cookie-edit-open;
+        title: "Cookies";
+        icon: @image-url("icons/m/outlined_cookie.svg");
+        has-icon: true;
+        dismissed => { root.cookie-edit-open = false; }
+        HorizontalLayout {
+            spacing: 4px;
+            Field {
+                horizontal-stretch: 1;
+                text <=> root.cookie-edit-url;
+                placeholder: "URL";
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton { source: @image-url("icons/m/outlined_content_paste.svg"); tint: Theme.muted; clicked => { root.cookie-edit-paste(); } }
+            }
+        }
+        Text { text: "Netscape cookies.txt"; color: Theme.muted; font-size: 12px; }
+        Field {
+            text <=> root.cookie-edit-content;
+            placeholder: "# Netscape HTTP Cookie File";
+            multiline: true;
+            mono: true;
+            min-height: 120px;
+        }
+        HorizontalLayout {
+            alignment: start;
+            Btn { text: "Generate new cookies"; has-icon: true; icon: @image-url("icons/m/outlined_generating_tokens.svg"); clicked => { root.cookie-edit-open-url(); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            TextBtn { text: "Cancel"; clicked => { root.cookie-edit-open = false; } }
+            TextBtn { text: "Confirm"; enabled: root.cookie-edit-url != ""; clicked => { root.cookie-edit-save(); } }
+        }
+    }
+
+    // HelpDialog (CookieProfilesPage.kt)
+    Dialog {
+        open: root.cookie-help-open;
+        title: "How does it work?";
+        icon: @image-url("icons/m/outlined_help_outline.svg");
+        has-icon: true;
+        dismissed => { root.cookie-help-open = false; }
+        Text {
+            text: "Downloading from some sites requires account authentication information. Click \"Generate new cookies\", enter the URL of the website and paste Netscape formatted cookies (or log in via your browser and export cookies.txt).";
+            color: Theme.text;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            TextBtn { text: "Got it"; clicked => { root.cookie-help-open = false; } }
+        }
+    }
+
+    // CookiesQuickSettingsDialog (CookieProfilesPage.kt)
+    Dialog {
+        open: root.cookie-quick-open;
+        title: "Cookies";
+        icon: @image-url("icons/m/outlined_cookie.svg");
+        has-icon: true;
+        dismissed => { root.cookie-quick-open = false; }
+        Text { text: "Tap to open webpage for generating new cookies:"; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        Rectangle { height: 1px; background: Theme.border; }
+        Flickable {
+            height: min(quick-cookie-list.preferred-height, 220px);
+            content-height: quick-cookie-list.preferred-height;
+            quick-cookie-list := VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                for p in root.cookie-profiles: Rectangle {
+                    height: 44px;
+                    background: qpa.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 16px; height: 16px; border-radius: 8px; background: p.dot; }
+                        }
+                        Text { horizontal-stretch: 1; text: p.url; color: Theme.text; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                    }
+                    qpa := TouchArea { clicked => { root.cookie-quick-open = false; root.cookie-quick-open-profile(p.id); } }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        Rectangle {
+            height: 48px;
+            HorizontalLayout {
+                Text { horizontal-stretch: 1; text: "Use Cookies"; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Switch { on: root.opt-cookies; } }
+            }
+            TouchArea { clicked => { root.cookie-quick-toggle(); } }
+        }
+        HorizontalLayout {
+            alignment: end;
+            TextBtn { text: "Done"; clicked => { root.cookie-quick-open = false; } }
+        }
+    }
+
     Dialog {
         open: root.update-popup && root.update-state == 2;
         title: "Update ready";

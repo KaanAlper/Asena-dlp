@@ -412,6 +412,7 @@ pub struct Prefs {
     pub audio_dir: String,
     pub private_dir: String,
     pub cookies_file: String,
+    pub user_agent: String,
     pub archive_file: String,
     pub config_dir: String,
     pub temp_dir: String,
@@ -443,7 +444,7 @@ impl Prefs {
             concurrent_fragments: s.get("concurrent").parse().unwrap_or(8),
             sponsor_block: s.on("sponsorblock"),
             sponsor_block_category: s.get("sponsorblock_categories"),
-            cookies: !s.get("cookies_file").trim().is_empty(),
+            cookies: s.on("use_cookies") && !s.cookie_profiles.is_empty() || !s.get("cookies_file").trim().is_empty(),
             convert_audio: s.on("audio_convert"),
             audio_convert_format: s.idx("audio_convert_format", AUDIO_CONVERT),
             format_sorting: s.on("format_sorting"),
@@ -473,7 +474,12 @@ impl Prefs {
             video_dir: s.dir("video"),
             audio_dir: s.dir("audio"),
             private_dir: s.dir("private"),
-            cookies_file: s.get("cookies_file"),
+            cookies_file: if s.on("use_cookies") && !s.cookie_profiles.is_empty() {
+                data.join("cookies.txt").to_string_lossy().into_owned()
+            } else {
+                s.get("cookies_file")
+            },
+            user_agent: if s.on("user_agent") { s.get("user_agent_string") } else { String::new() },
             archive_file: data.join("archive.txt").to_string_lossy().into_owned(),
             config_dir: data.join("config").to_string_lossy().into_owned(),
             temp_dir: data.join("tmp").to_string_lossy().into_owned(),
@@ -733,6 +739,9 @@ fn auto_subs(a: &mut Vec<String>, p: &Prefs) {
 
 fn enable_cookies(a: &mut Vec<String>, p: &Prefs) {
     add(a, &["--cookies", &p.cookies_file]);
+    if !p.user_agent.is_empty() {
+        add(a, &["--add-header", &format!("User-Agent:{}", p.user_agent)]);
+    }
 }
 
 /// `addOptionsForVideoDownloads` (without format selection by id, which needs the format page).

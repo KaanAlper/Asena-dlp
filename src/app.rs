@@ -2,10 +2,10 @@
 
 use crate::engine::{self, DlOpts, Engine, Ev, Info, Prefs, TaskCtl, VideoInfo};
 use crate::queue::{self, Action, DState};
-use crate::settings::{self, template_has, template_toggle, Kind, Settings, Template, DEFS};
+use crate::settings::{self, template_has, template_toggle, CookieProfile, Kind, Settings, Template, DEFS};
 use crate::history::{self, Entry, Filter, History};
 use crate::formats::Selection;
-use crate::{platform, text, theme, update, App, CmdTaskItem, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
+use crate::{platform, text, theme, update, App, CmdTaskItem, CookieProfileItem, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -155,6 +155,7 @@ struct Shared {
     cmd_tasks: Mutex<HashMap<String, CmdTask>>,
     cmd_ctls: Mutex<HashMap<i32, Arc<TaskCtl>>>,
     cmd_next_id: AtomicI32,
+    editing_cookie: Mutex<Option<u32>>,
 }
 
 impl Shared {
@@ -329,7 +330,7 @@ fn trouble_rows(sh: &Shared, st: &Settings) -> Vec<PrefItem> {
         pref("h_update", 0, "Update", "", false, ""),
         row("ytdlp_update", 12, "Update yt-dlp", &ytdlp, false, "outlined_update", true),
         pref("h_network", 0, "Network", "", false, ""),
-        row("cookies_file", 5, "Cookies", "Use Netscape formatted cookies for downloads", false, "outlined_cookie", true),
+        row("cookies", 4, "Cookies", "Use Netscape formatted cookies for downloads", false, "outlined_cookie", true),
         pref("h_directory", 0, "Download directory", "", false, ""),
         row("restrict_filenames", 1, "Restrict filenames", "Limit filenames to specific characters to ensure compatibility", st.on("restrict_filenames"), "outlined_spellcheck", true),
     ]
@@ -518,7 +519,7 @@ fn network_rows(st: &Settings) -> Vec<PrefItem> {
     v.push(row("proxy", 8, "Proxy", "Use proxy for internet connections", st.on("proxy"), "outlined_vpn_key", !custom));
     v.push(row("concurrent", 3, "Multi-threaded download", "Download more parts of M3U8/MPD videos in parallel", false, "outlined_offline_bolt", !aria2c && !custom));
     v.push(row("force_ipv4", 1, "Force IPv4", "Make all connections via IPv4", st.on("force_ipv4"), "outlined_settings_ethernet", !custom));
-    v.push(row("cookies_file", 2, "Cookies", "Use Netscape formatted cookies for downloads", false, "outlined_cookie", true));
+    v.push(row("cookies", 4, "Cookies", "Use Netscape formatted cookies for downloads", false, "outlined_cookie", true));
     v
 }
 
@@ -689,6 +690,10 @@ fn show_page(ui: &App, sh: &Shared) {
             refresh_cmd_log(ui, sh);
             ui.set_page(8);
         }
+        "cookies" => {
+            refresh_cookies(ui, sh);
+            ui.set_page(9);
+        }
         id => {
             ui.set_look_header(id == "look");
             if id == "look" {
@@ -787,6 +792,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         cmd_tasks: Mutex::new(HashMap::new()),
         cmd_ctls: Mutex::new(HashMap::new()),
         cmd_next_id: AtomicI32::new(1),
+        editing_cookie: Mutex::new(None),
     });
 
     platform::notifications_init();
@@ -795,6 +801,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     ui.set_tasks(model::<TaskItem>(vec![]));
     ui.set_templates(model::<TemplateItem>(vec![]));
     ui.set_cmd_tasks(model::<CmdTaskItem>(vec![]));
+    ui.set_cookie_profiles(model::<CookieProfileItem>(vec![]));
 
     restore_backup(&ui, &sh);
     wire_theme(&ui, &sh);
@@ -804,6 +811,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     wire_prefs(&ui, &sh);
     wire_templates(&ui, &sh);
     wire_cmd_tasks(&ui, &sh);
+    wire_cookies(&ui, &sh);
     wire_playlist(&ui, &sh);
     wire_history(&ui, &sh);
     wire_formats(&ui, &sh);
@@ -972,7 +980,11 @@ fn refresh_sheet(ui: &App, sh: &Sh) {
     );
     ui.set_opt_subs(st.on("subtitle"));
     ui.set_opt_thumb(st.on("thumbnail"));
+    ui.set_has_cookie_profiles(!st.cookie_profiles.is_empty());
+    ui.set_opt_cookies(st.on("use_cookies"));
     ui.set_template_name(st.selected().map(|t| t.name.clone()).unwrap_or_default().into());
+    drop(st);
+    refresh_cookies(ui, sh);
 }
 
 /// `Action.FetchPlaylist`: a playlist goes to the selection page, a single video to the format page.
@@ -2589,6 +2601,7 @@ fn wire_prefs(ui: &App, sh: &Sh) {
             return;
         }
         match (page.as_str(), key.as_str()) {
+            ("network", "cookies") | ("trouble", "cookies") => return push_page(&ui, &s, "cookies"),
             ("trouble", "issue_asena") => return platform::open_url(&format!("{REPO_URL}/issues")),
             ("trouble", "issue_ytdlp") => return platform::open_url("https://github.com/yt-dlp/yt-dlp/issues/3766"),
             ("about", "readme") => return platform::open_url(REPO_URL),
@@ -2943,9 +2956,33 @@ fn wire_confirm(ui: &App, sh: &Sh) {
         let ui = weak.unwrap();
         ui.set_confirm_open(false);
         if let Pending::Confirm(key) = std::mem::replace(&mut *s.pending.lock().unwrap(), Pending::None) {
-            s.settings.lock().unwrap().set(&key, "1");
-            s.save();
-            refresh_prefs(&ui, &s);
+            if key == "cookie_clear" {
+                {
+                    let mut st = s.settings.lock().unwrap();
+                    st.cookie_profiles.clear();
+                    st.set("use_cookies", "0");
+                    st.write_cookies_file(&s.data);
+                }
+                s.save();
+                refresh_cookies(&ui, &s);
+            } else if let Some(id_str) = key.strip_prefix("cookie_delete:") {
+                if let Ok(id) = id_str.parse::<u32>() {
+                    {
+                        let mut st = s.settings.lock().unwrap();
+                        st.cookie_profiles.retain(|p| p.id != id);
+                        if st.cookie_profiles.is_empty() {
+                            st.set("use_cookies", "0");
+                        }
+                        st.write_cookies_file(&s.data);
+                    }
+                    s.save();
+                    refresh_cookies(&ui, &s);
+                }
+            } else {
+                s.settings.lock().unwrap().set(&key, "1");
+                s.save();
+                refresh_prefs(&ui, &s);
+            }
         }
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
@@ -3473,6 +3510,220 @@ fn wire_cmd_tasks(ui: &App, sh: &Sh) {
         let ui = weak.unwrap();
         if let Some(t) = find_cmd_task(&s, id) {
             start_cmd_task(&ui, &s, t.url, t.template);
+        }
+    });
+}
+
+// ---------------------------------------------------------------- cookie profiles (CookieProfilesPage.kt)
+
+fn cookie_dot_color(url: &str) -> slint::Color {
+    const PALETTE: &[(u8, u8, u8)] = &[
+        (0xE5, 0x73, 0x73),
+        (0xF0, 0x62, 0x92),
+        (0xBA, 0x68, 0xC8),
+        (0x95, 0x75, 0xCD),
+        (0x64, 0xB5, 0xF6),
+        (0x4D, 0xD0, 0xE1),
+        (0x4D, 0xB6, 0xAC),
+        (0x81, 0xC7, 0x84),
+        (0xFF, 0xB7, 0x4D),
+        (0xA1, 0x88, 0x7F),
+    ];
+    let h = url.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    let (r, g, b) = PALETTE[(h as usize) % PALETTE.len()];
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+fn refresh_cookies(ui: &App, sh: &Shared) {
+    let st = sh.settings.lock().unwrap();
+    let (cookies_count, site_count) = st.cookie_stats();
+    let rows: Vec<CookieProfileItem> = st
+        .cookie_profiles
+        .iter()
+        .map(|p| CookieProfileItem {
+            id: p.id as i32,
+            url: p.url.clone().into(),
+            dot: cookie_dot_color(&p.url),
+        })
+        .collect();
+    ui.set_has_cookie_profiles(!rows.is_empty());
+    ui.set_cookie_profiles(model(rows));
+    ui.set_cookie_enabled(st.on("use_cookies"));
+    ui.set_opt_cookies(st.on("use_cookies"));
+    ui.set_cookie_ua(st.on("user_agent"));
+    ui.set_cookie_has_data(cookies_count > 0);
+    ui.set_cookie_summary(format!("{cookies_count} cookies from {site_count} websites in total").into());
+}
+
+fn wire_cookies(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cookie_toggle(move || {
+        let ui = weak.unwrap();
+        let show_help = {
+            let mut st = s.settings.lock().unwrap();
+            if st.on("use_cookies") {
+                st.set("use_cookies", "0");
+                false
+            } else if st.cookie_profiles.is_empty() || st.cookie_stats().0 == 0 {
+                true
+            } else {
+                st.set("use_cookies", "1");
+                st.write_cookies_file(&s.data);
+                false
+            }
+        };
+        if show_help {
+            ui.set_cookie_help_open(true);
+        } else {
+            s.save();
+            refresh_cookies(&ui, &s);
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cookie_toggle_ua(move || {
+        let ui = weak.unwrap();
+        s.settings.lock().unwrap().toggle("user_agent");
+        s.save();
+        refresh_cookies(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cookie_export(move || {
+        let ui = weak.unwrap();
+        let content = s.settings.lock().unwrap().cookies_file_content();
+        let path = s.settings.lock().unwrap().write_cookies_file(&s.data);
+        platform::copy_text(&content);
+        toast(&ui, &format!("Exported cookies to {}", path.display()));
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cookie_clear_ask(move || {
+        let ui = weak.unwrap();
+        *s.pending.lock().unwrap() = Pending::Confirm("cookie_clear".into());
+        ui.set_confirm_title("Clear all cookies".into());
+        ui.set_confirm_body("Delete all the cookies stored in the app for good?".into());
+        if let Some(img) = load_icon("outlined_delete_forever") {
+            ui.set_confirm_icon(img);
+        }
+        ui.set_confirm_open(true);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cookie_new(move || {
+        let ui = weak.unwrap();
+        *s.editing_cookie.lock().unwrap() = None;
+        ui.set_cookie_edit_url("https://".into());
+        ui.set_cookie_edit_content("".into());
+        ui.set_cookie_edit_open(true);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cookie_edit(move |id| {
+        let ui = weak.unwrap();
+        let found = s.settings.lock().unwrap().cookie_profiles.iter().find(|p| p.id == id as u32).cloned();
+        if let Some(p) = found {
+            *s.editing_cookie.lock().unwrap() = Some(p.id);
+            ui.set_cookie_edit_url(p.url.into());
+            ui.set_cookie_edit_content(p.content.into());
+            ui.set_cookie_edit_open(true);
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cookie_delete_ask(move |id| {
+        let ui = weak.unwrap();
+        let url = s
+            .settings
+            .lock()
+            .unwrap()
+            .cookie_profiles
+            .iter()
+            .find(|p| p.id == id as u32)
+            .map(|p| p.url.clone())
+            .unwrap_or_default();
+        *s.pending.lock().unwrap() = Pending::Confirm(format!("cookie_delete:{id}"));
+        ui.set_confirm_title("Remove".into());
+        ui.set_confirm_body(
+            format!("Remove this entry for \"{url}\"? Please note that the cookies stored for this site will not be cleared.").into(),
+        );
+        if let Some(img) = load_icon("outlined_delete") {
+            ui.set_confirm_icon(img);
+        }
+        ui.set_confirm_open(true);
+    });
+
+    let weak = ui.as_weak();
+    ui.on_cookie_edit_paste(move || {
+        let ui = weak.unwrap();
+        if let Some(clip) = platform::paste_text() {
+            let u = text::find_urls(&clip, true).into_iter().next().unwrap_or(clip);
+            ui.set_cookie_edit_url(u.into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_cookie_edit_open_url(move || {
+        let ui = weak.unwrap();
+        let u = ui.get_cookie_edit_url().trim().to_string();
+        if !u.is_empty() {
+            platform::open_url(&u);
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cookie_edit_save(move || {
+        let ui = weak.unwrap();
+        let url = ui.get_cookie_edit_url().trim().to_string();
+        let content = ui.get_cookie_edit_content().to_string();
+        if url.is_empty() {
+            return;
+        }
+        {
+            let mut st = s.settings.lock().unwrap();
+            match *s.editing_cookie.lock().unwrap() {
+                Some(id) => {
+                    if let Some(p) = st.cookie_profiles.iter_mut().find(|p| p.id == id) {
+                        p.url = url;
+                        p.content = content;
+                    }
+                }
+                None => {
+                    let id = st.next_cookie_id.max(1);
+                    st.next_cookie_id = id + 1;
+                    st.cookie_profiles.push(CookieProfile { id, url, content });
+                }
+            }
+            st.write_cookies_file(&s.data);
+        }
+        s.save();
+        ui.set_cookie_edit_open(false);
+        refresh_cookies(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cookie_quick_toggle(move || {
+        let ui = weak.unwrap();
+        {
+            let mut st = s.settings.lock().unwrap();
+            st.toggle("use_cookies");
+            if st.on("use_cookies") {
+                st.write_cookies_file(&s.data);
+            }
+        }
+        s.save();
+        refresh_cookies(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cookie_quick_open_profile(move |id| {
+        let ui = weak.unwrap();
+        let found = s.settings.lock().unwrap().cookie_profiles.iter().find(|p| p.id == id as u32).cloned();
+        if let Some(p) = found {
+            *s.editing_cookie.lock().unwrap() = Some(p.id);
+            ui.set_cookie_edit_url(p.url.into());
+            ui.set_cookie_edit_content(p.content.into());
+            ui.set_cookie_edit_open(true);
         }
     });
 }
