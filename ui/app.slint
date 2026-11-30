@@ -768,8 +768,15 @@ export component App inherits Window {
     in property <bool> use-custom: false;
     in-out property <bool> tpl-menu-open: false;
     in-out property <bool> tpl-help-open: false;
+    in-out property <bool> cmd-tpl-open: false;
+    in property <bool> cmd-tpl-is-new: false;
+    in-out property <string> cmd-tpl-name;
+    in-out property <string> cmd-tpl-text;
+    in property <bool> cmd-tpl-err: false;
     callback tpl-export();
     callback tpl-import();
+    callback cmd-tpl-paste();
+    callback cmd-tpl-save();
 
     // ----- cookies (CookieProfilesPage.kt) -----
     in property <bool> has-cookie-profiles: false;
@@ -3329,6 +3336,47 @@ export component App inherits Window {
             spacing: 10px;
             Btn { text: "Disable"; clicked => { root.notif-perm-open = false; root.notif-perm-disable(); } }
             Btn { text: "Okay"; primary: true; clicked => { root.notif-perm-open = false; root.notif-perm-allow(); } }
+        }
+    }
+
+    // CommandTemplateDialog (CommandTemplateDialog.kt)
+    Dialog {
+        open: root.cmd-tpl-open;
+        title: root.cmd-tpl-is-new ? "New template" : "Edit";
+        icon: root.cmd-tpl-is-new ? @image-url("icons/m/outlined_add.svg") : @image-url("icons/m/outlined_edit_note.svg");
+        has-icon: true;
+        dismissed => { root.cmd-tpl-open = false; }
+        Text { text: "Output path and URL will be added by the app."; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        Text { text: "Label"; color: root.cmd-tpl-err ? Theme.danger : Theme.muted; font-size: 12px; }
+        Field { text <=> root.cmd-tpl-name; placeholder: "Label"; }
+        if root.cmd-tpl-err: Text { text: "Label cannot be empty"; color: Theme.danger; font-size: 12px; }
+        Text { text: "Command template"; color: Theme.muted; font-size: 12px; }
+        HorizontalLayout {
+            spacing: 4px;
+            Field {
+                horizontal-stretch: 1;
+                text <=> root.cmd-tpl-text;
+                placeholder: "-x\n--embed-metadata";
+                multiline: true;
+                mono: true;
+                min-height: 100px;
+            }
+            VerticalLayout {
+                alignment: center;
+                if root.cmd-tpl-text != "": IconButton { source: @image-url("icons/m/outlined_clear.svg"); tint: Theme.muted; clicked => { root.cmd-tpl-text = ""; } }
+                if root.cmd-tpl-text == "": IconButton { source: @image-url("icons/m/outlined_content_paste.svg"); tint: Theme.muted; clicked => { root.cmd-tpl-paste(); } }
+            }
+        }
+        TouchArea {
+            height: 32px;
+            clicked => { root.docs(); }
+            Text { text: "Yt-dlp usage references"; color: Theme.accent; font-size: 13px; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            TextBtn { text: "Cancel"; clicked => { root.cmd-tpl-open = false; } }
+            TextBtn { text: "Confirm"; clicked => { root.cmd-tpl-save(); } }
         }
     }
 

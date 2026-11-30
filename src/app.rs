@@ -264,7 +264,7 @@ fn pref_icon(page: &str, key: &str) -> Option<&'static str> {
         "dark_theme" => "outlined_dark_mode",
         "high_contrast" => "outlined_contrast",
         "download_type_init" => "outlined_done_all",
-        "download_archive" | "clear_archive" => "outlined_archive",
+        "clear_archive" => "outlined_archive",
         "language" => "outlined_translate",
         "sub_lang" => "outlined_translate",
         "auto_subtitle" | "translated_subs" | "convert_subtitle" => "outlined_subtitles",
@@ -1444,10 +1444,9 @@ fn wire_sheet(ui: &App, sh: &Sh) {
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_sheet_template_edit(move || {
         let ui = weak.unwrap();
-        let id = s.settings.lock().unwrap().selected().map(|t| t.id);
-        if let Some(id) = id {
-            ui.set_sheet_open(false);
-            open_editor(&ui, &s, id);
+        let tpl = s.settings.lock().unwrap().selected().cloned();
+        if let Some(t) = tpl {
+            open_cmd_tpl_dialog(&ui, &s, Some(t));
         }
     });
 
@@ -3865,6 +3864,25 @@ fn wire_templates(ui: &App, sh: &Sh) {
     });
 }
 
+fn open_cmd_tpl_dialog(ui: &App, sh: &Sh, tpl: Option<Template>) {
+    match tpl {
+        Some(t) => {
+            *sh.editing.lock().unwrap() = Some(t.id);
+            ui.set_cmd_tpl_is_new(false);
+            ui.set_cmd_tpl_name(t.name.into());
+            ui.set_cmd_tpl_text(t.template.into());
+        }
+        None => {
+            *sh.editing.lock().unwrap() = None;
+            ui.set_cmd_tpl_is_new(true);
+            ui.set_cmd_tpl_name("".into());
+            ui.set_cmd_tpl_text("".into());
+        }
+    }
+    ui.set_cmd_tpl_err(false);
+    ui.set_cmd_tpl_open(true);
+}
+
 fn open_editor(ui: &App, sh: &Sh, id: u32) {
     let t = sh.settings.lock().unwrap().templates.iter().find(|t| t.id == id).cloned();
     let Some(t) = t else { return };
@@ -4114,28 +4132,57 @@ fn wire_cmd_tasks(ui: &App, sh: &Sh) {
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_cmd_template_edit(move || {
         let ui = weak.unwrap();
-        let id = s.settings.lock().unwrap().selected().map(|t| t.id);
-        if let Some(id) = id {
-            ui.set_cmd_sheet_open(false);
-            open_editor(&ui, &s, id);
+        let tpl = s.settings.lock().unwrap().selected().cloned();
+        if let Some(t) = tpl {
+            open_cmd_tpl_dialog(&ui, &s, Some(t));
         }
     });
 
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_cmd_template_new(move || {
+        open_cmd_tpl_dialog(&weak.unwrap(), &s, None);
+    });
+
+    let weak = ui.as_weak();
+    ui.on_cmd_tpl_paste(move || {
+        if let Some(clip) = platform::paste_text() {
+            weak.unwrap().set_cmd_tpl_text(clip.into());
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_cmd_tpl_save(move || {
         let ui = weak.unwrap();
-        let id = {
+        let name = ui.get_cmd_tpl_name().trim().to_string();
+        if name.is_empty() {
+            ui.set_cmd_tpl_err(true);
+            return;
+        }
+        let text = ui.get_cmd_tpl_text().to_string();
+        let editing_id = *s.editing.lock().unwrap();
+        {
             let mut st = s.settings.lock().unwrap();
-            let id = st.next_template_id.max(1);
-            st.next_template_id = id + 1;
-            st.templates.push(Template { id, name: "New template".into(), template: String::new() });
-            // Seal: confirmationCallback = { TEMPLATE_ID.updateInt(it) }
-            st.selected_template = id;
-            id
-        };
+            match editing_id {
+                Some(id) => {
+                    if let Some(t) = st.templates.iter_mut().find(|t| t.id == id) {
+                        t.name = name;
+                        t.template = text;
+                    }
+                }
+                None => {
+                    let id = st.next_template_id.max(1);
+                    st.next_template_id = id + 1;
+                    st.templates.push(Template { id, name, template: text });
+                    // Seal: confirmationCallback = { TEMPLATE_ID.updateInt(it) }
+                    st.selected_template = id;
+                }
+            }
+        }
+        *s.editing.lock().unwrap() = None;
         s.save();
-        ui.set_cmd_sheet_open(false);
-        open_editor(&ui, &s, id);
+        ui.set_cmd_tpl_open(false);
+        refresh_templates(&ui, &s);
+        refresh_sheet(&ui, &s);
     });
 
     let (weak, s) = (ui.as_weak(), sh.clone());

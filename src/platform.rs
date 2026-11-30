@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn mime_for(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str() {
         "mp4" | "m4v" => "video/mp4",
