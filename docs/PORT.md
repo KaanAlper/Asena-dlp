@@ -60,7 +60,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [x] `ui/page/downloadv2/configure/PlaylistSelectionPage.kt` (390 lines)
 - [ ] `ui/page/downloadv2/DownloadPageV2.kt` (815 lines)
 - [ ] `ui/page/downloadv2/TopBarNestedScrollConnection.kt` (95 lines)
-- [~] `ui/page/downloadv2/VideoCardV2.kt` (666 lines) — grid/list switch missing
+- [x] `ui/page/downloadv2/VideoCardV2.kt` (666 lines)
 - [ ] `ui/page/download/VideoSectionSlider.kt` (365 lines)
 - [~] `ui/page/NavigationDrawer.kt` (430 lines) — modal drawer with Download queue, Downloads, Custom command, Settings + Quick Settings shortcuts done (Seal-only Sponsor left out, desktop NavigationRail not added)
 - [x] `ui/page/settings/about/AboutPage.kt` (267 lines) — Seal-only Sponsor/Telegram/Matrix rows left out

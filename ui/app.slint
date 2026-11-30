@@ -97,6 +97,61 @@ component VideoCard inherits Rectangle {
     }
 }
 
+/// Seal's VideoListItem (VideoCardV2.kt): compact horizontal row with 16:9 thumbnail, title, uploader, state text, and more button.
+component VideoListCard inherits Rectangle {
+    in property <TaskItem> task;
+    callback more();
+    callback action();
+    height: 80px;
+    background: transparent;
+    HorizontalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 0px;
+        Rectangle {
+            width: 128px;
+            height: 72px;
+            background: Theme.surface-hi;
+            border-radius: 4px;
+            clip: true;
+            if task.has-thumb: Image { source: task.thumb; width: parent.width; height: parent.height; image-fit: cover; }
+            if task.duration != "": Rectangle {
+                x: parent.width - self.width - 4px;
+                y: parent.height - self.height - 4px;
+                width: ldur.preferred-width + 8px;
+                height: 16px;
+                background: #000000ad;
+                border-radius: 3px;
+                ldur := Text { x: 4px; text: task.duration; color: #ffffff; font-size: 10px; vertical-alignment: center; height: parent.height; }
+            }
+            TouchArea { clicked => { root.action(); } }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding-left: 12px;
+            padding-right: 4px;
+            spacing: 2px;
+            alignment: start;
+            Text { text: task.title; color: Theme.text; font-size: 14px; font-weight: 500; wrap: word-wrap; max-height: 36px; overflow: elide; }
+            if task.uploader != "": Text { text: task.uploader; color: Theme.muted; font-size: 12px; overflow: elide; }
+            Text {
+                text: task.state == 0 ? (task.progress > 0.005 ? "Downloading · " + round(task.progress * 100) + "%" : "Downloading") : task.state == 1 ? "Downloaded" : task.state == 2 ? (task.detail != "" ? task.detail : "Error") : task.state == 3 ? "Canceled" : task.state == 4 ? "Enqueued" : "Fetching video info";
+                color: task.state == 2 ? Theme.danger : Theme.accent;
+                font-size: 12px;
+                font-weight: 500;
+                overflow: elide;
+            }
+        }
+        IconButton {
+            width: 36px;
+            source: @image-url("icons/m/outlined_more_vert.svg");
+            tint: Theme.muted;
+            y: (parent.height - self.height) / 2;
+            clicked => { root.more(); }
+        }
+    }
+}
+
 /// FormatItem.kt: a bordered card with the format, its size and codecs, and what it carries.
 component FormatCard inherits Rectangle {
     in property <FormatCell> cell;
@@ -476,6 +531,8 @@ export component App inherits Window {
     in property <string> toast;
     // 0 all, 1 downloading, 2 canceled, 3 finished
     in-out property <int> filter: 0;
+    in-out property <bool> grid-view: true;
+    callback toggle-view();
     in-out property <int> menu-task: -1;
     in property <string> menu-title;
     in property <string> menu-author;
@@ -1540,10 +1597,10 @@ export component App inherits Window {
                         font-size: 13px;
                     }
                     if root.tasks.length > 0: HorizontalLayout {
-                        spacing: 18px;
+                        spacing: 14px;
                         padding-top: 22px;
                         padding-bottom: 6px;
-                        alignment: start;
+                        alignment: stretch;
                         for name[i] in ["All", "Downloading", "Canceled", "Finished"]: Rectangle {
                             width: ft.preferred-width;
                             height: 34px;
@@ -1561,13 +1618,26 @@ export component App inherits Window {
                             }
                             TouchArea { clicked => { root.filter = i; } }
                         }
+                        Rectangle { horizontal-stretch: 1; }
+                        IconButton {
+                            width: 36px;
+                            height: 36px;
+                            source: root.grid-view ? @image-url("icons/m/outlined_list.svg") : @image-url("icons/m/outlined_grid_view.svg");
+                            tint: Theme.muted;
+                            clicked => { root.toggle-view(); }
+                        }
                     }
                     VerticalLayout {
                         spacing: 0px;
                         for t in root.tasks: VerticalLayout {
-                            padding-bottom: shown ? 12px : 0px;
+                            padding-bottom: shown ? (root.grid-view ? 12px : 6px) : 0px;
                             property <bool> shown: root.filter == 0 || (root.filter == 1 && (t.state == 0 || t.state == 4 || t.state == 5)) || (root.filter == 2 && (t.state == 2 || t.state == 3)) || (root.filter == 3 && t.state == 1);
-                            if shown: VideoCard {
+                            if shown && root.grid-view: VideoCard {
+                                task: t;
+                                more => { root.task-menu(t.id); }
+                                action => { root.task-action(t.id, (t.state == 0 || t.state == 4 || t.state == 5) ? 0 : t.state == 1 ? 2 : 1); }
+                            }
+                            if shown && !root.grid-view: VideoListCard {
                                 task: t;
                                 more => { root.task-menu(t.id); }
                                 action => { root.task-action(t.id, (t.state == 0 || t.state == 4 || t.state == 5) ? 0 : t.state == 1 ? 2 : 1); }

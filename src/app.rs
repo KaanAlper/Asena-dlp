@@ -854,6 +854,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     platform::notifications_init();
     let ui = App::new().expect("window");
     apply_theme(&ui, &settings);
+    ui.set_grid_view(settings.on("grid_view"));
     ui.set_tasks(model::<TaskItem>(vec![]));
     ui.set_templates(model::<TemplateItem>(vec![]));
     ui.set_cmd_tasks(model::<CmdTaskItem>(vec![]));
@@ -1001,6 +1002,13 @@ fn wire_navigation(ui: &App, sh: &Sh) {
         show_page(&ui, &s);
     });
     ui.on_docs(|| platform::open_url("https://github.com/yt-dlp/yt-dlp#usage-and-options"));
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_toggle_view(move || {
+        let ui = weak.unwrap();
+        let next = s.settings.lock().unwrap().toggle("grid_view");
+        s.save();
+        ui.set_grid_view(next);
+    });
 }
 
 // ---------------------------------------------------------------- download sheet
