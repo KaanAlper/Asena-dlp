@@ -130,6 +130,107 @@ component FormatCard inherits Rectangle {
     }
 }
 
+/// DrawerSheetSubtitle: a small accent label with 4 / 16 / 8 padding.
+component SheetSubtitle inherits HorizontalLayout {
+    in property <string> text;
+    in property <length> left: 4px;
+    in property <length> top: 16px;
+    padding-left: left;
+    padding-top: top;
+    padding-bottom: 8px;
+    Text { text: root.text; color: Theme.accent; font-size: 14px; font-weight: 500; }
+}
+
+/// FilterChip (Chips.kt SingleChoiceChip / VideoFilterChip): a check shows when selected.
+component SheetChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    in property <bool> check: true;
+    callback clicked();
+    height: 32px;
+    width: lay.preferred-width;
+    border-radius: 16px;
+    border-width: selected ? 0px : 1px;
+    border-color: Theme.outline;
+    background: selected ? Theme.secondary-container : transparent;
+    opacity: enabled ? 1.0 : 0.38;
+    lay := HorizontalLayout {
+        padding-left: root.selected && root.check ? 8px : 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        if root.selected && root.check: Image { source: @image-url("icons/m/outlined_check.svg"); colorize: Theme.on-secondary-container; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+        Text { text: root.text; color: root.selected ? Theme.on-secondary-container : Theme.muted; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+    }
+    TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+/// AssistChip (ButtonChip): leading icon and a label, used for the command template row.
+component AssistChip inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    callback clicked();
+    height: 32px;
+    width: lay.preferred-width;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.outline;
+    background: ca.pressed ? Theme.surface-hi : transparent;
+    lay := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 16px;
+        spacing: 8px;
+        Image { source: root.icon; colorize: Theme.accent; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+        Text { text: root.text; color: Theme.text; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+    }
+    ca := TouchArea { clicked => { root.clicked(); } }
+}
+
+/// SingleChoiceItem (DownloadDialogV2.kt): the corner goes from 16 to 28 when selected.
+component ChoiceCard inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    in property <image> icon;
+    in property <image> action-icon;
+    in property <bool> has-action: false;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 8px + card.height;
+    opacity: enabled ? 1.0 : 0.32;
+    card := Rectangle {
+        y: 4px;
+        height: lay.preferred-height;
+        border-radius: root.selected ? 28px : 16px;
+        animate border-radius { duration: 200ms; }
+        background: root.selected ? Theme.secondary-container : ca.pressed ? Theme.surface-hi : Theme.container-high;
+        lay := HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 16px;
+            padding-bottom: 16px;
+            VerticalLayout {
+                min-height: 48px;
+                horizontal-stretch: 1;
+                alignment: start;
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 12px;
+                    Image { source: root.icon; colorize: root.selected ? Theme.on-secondary-container : Theme.text; width: 20px; height: 20px; y: (parent.height - self.height) / 2; }
+                    Text { text: root.title; color: root.selected ? Theme.on-secondary-container : Theme.text; font-size: 16px; font-weight: 500; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    padding-left: 32px;
+                    height: 32px;
+                    Text { text: root.desc; color: root.selected ? Theme.on-secondary-container : Theme.muted; font-size: 12px; wrap: word-wrap; overflow: elide; }
+                }
+            }
+            if root.has-action: Image { source: root.action-icon; colorize: Theme.text; width: 20px; height: 20px; y: (parent.height - self.height) / 2; }
+        }
+        ca := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    }
+}
+
 component MenuItem inherits Rectangle {
     in property <string> text;
     in property <bool> danger: false;
@@ -213,9 +314,38 @@ export component App inherits Window {
     in-out property <bool> opt-sponsor;
     in-out property <bool> opt-audio;
     in-out property <bool> opt-custom;
-    in-out property <string> opt-video-format;
-    in-out property <string> opt-video-quality;
-    in-out property <string> opt-audio-format;
+    // v2 configure sheet (DownloadDialogV2.kt)
+    in-out property <int> dl-type: 1;
+    in property <bool> dl-types4: false;
+    in-out property <bool> use-fmt: true;
+    in property <string> preset-desc;
+    in property <string> template-name;
+    in-out property <bool> extra-open: false;
+    in property <string> sheet-error-title;
+    callback sheet-type(int);
+    callback sheet-mode(bool);
+    callback sheet-preset-edit();
+    callback sheet-chip(string);
+    callback sheet-go();
+    callback sheet-retry();
+    callback sheet-copy-error();
+    callback sheet-template-pick();
+    callback sheet-template-edit();
+    // VideoQuickSettingsDialog / AudioQuickSettingsDialog
+    in-out property <bool> vq-open: false;
+    in-out property <int> vq-format: 2;
+    in property <string> vq-res;
+    callback vq-pick-res();
+    callback vq-save();
+    in-out property <bool> aq-open: false;
+    in-out property <bool> aq-editing: false;
+    in-out property <bool> aq-custom: false;
+    in property <string> aq-desc;
+    in property <string> aq-format;
+    in property <string> aq-quality;
+    callback aq-pick-format();
+    callback aq-pick-quality();
+    callback aq-save();
     in property <[TemplateItem]> templates;
 
     // ----- format selection (FormatPage.kt) -----
@@ -378,8 +508,6 @@ export component App inherits Window {
     callback go-back();
     callback open-sheet(string);
     callback close-sheet();
-    callback start-download();
-    callback pick-option(string);
     callback task-menu(int);
     callback task-action(int, int);
     callback pref-clicked(string);
@@ -1099,102 +1227,235 @@ export component App inherits Window {
         Flickable {
             sheet-content := VerticalLayout {
                 alignment: start;
-                padding: 20px;
                 padding-top: 10px;
-                spacing: 10px;
+                spacing: 0px;
                 Rectangle {
                     height: 14px;
                     Rectangle { width: 36px; height: 4px; background: Theme.border; border-radius: 2px; }
                 }
-                Icon { source: @image-url("icons/m/outlined_done_all.svg"); tint: Theme.text; height: 24px; }
-                Text { text: "Configure before downloading"; font-size: 24px; color: Theme.text; horizontal-alignment: center; wrap: word-wrap; }
-                Text { text: "Adjust this download"; font-size: 14px; color: Theme.muted; horizontal-alignment: center; }
-                if root.sheet-loading: Text { text: "Reading the link…"; color: Theme.muted; horizontal-alignment: center; }
-                if root.sheet-error != "": Text { text: root.sheet-error; color: Theme.danger; wrap: word-wrap; font-size: 14px; }
-                if !root.sheet-loading && root.sheet-error == "": VerticalLayout {
-                    spacing: 10px;
+                if root.sheet-loading: VerticalLayout {
+                    padding-top: 120px;
+                    padding-bottom: 120px;
+                    Text { text: "Loading…"; color: Theme.muted; horizontal-alignment: center; }
+                }
+                if !root.sheet-loading && root.sheet-error != "": VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 12px;
+                    Image { source: @image-url("icons/m/outlined_error_outline.svg"); colorize: Theme.text; width: 40px; height: 40px; x: (parent.width - self.width) / 2; }
+                    Text { text: "Could not fetch video info"; font-size: 16px; font-weight: 500; color: Theme.text; horizontal-alignment: center; }
+                    Text { text: root.sheet-error; font-size: 12px; font-family: "monospace"; color: Theme.muted; wrap: word-wrap; max-height: 240px; overflow: elide; }
                     HorizontalLayout {
-                        spacing: 12px;
-                        padding-top: 6px;
-                        Rectangle {
-                            width: 96px;
-                            height: 54px;
-                            background: Theme.surface-hi;
-                            border-radius: 4px;
-                            clip: true;
-                            if root.info-has-thumb: Image { source: root.info-thumb; width: parent.width; height: parent.height; image-fit: cover; }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 2px;
-                            Text { text: root.info-title; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; max-height: 38px; overflow: elide; }
-                            Text { text: root.info-detail; color: Theme.muted; font-size: 12px; overflow: elide; }
-                        }
-                    }
-                    Section { text: "General"; }
-                    GridLayout {
+                        alignment: center;
                         spacing: 8px;
-                        Row {
-                            Tile { text: "Extract audio"; on <=> root.opt-audio; }
-                            Tile { text: "Download playlist"; on <=> root.opt-playlist; }
-                        }
-                        Row {
-                            Tile { text: "Embed subtitles"; on <=> root.opt-subs; }
-                            Tile { text: "Save thumbnail"; on <=> root.opt-thumb; }
-                        }
-                        Row {
-                            Tile { text: "SponsorBlock"; on <=> root.opt-sponsor; }
-                            Tile { text: "Custom command"; on <=> root.opt-custom; }
-                        }
+                        Btn { text: "Retry"; clicked => { root.sheet-retry(); } }
+                        Btn { text: "Copy report"; primary: true; clicked => { root.sheet-copy-error(); } }
                     }
-                    if root.opt-custom: VerticalLayout {
-                        spacing: 2px;
-                        Section { text: "Advanced"; }
-                        for t in root.templates: Rectangle {
-                            height: 48px;
-                            background: tt.pressed ? Theme.surface-hi : transparent;
-                            border-radius: Theme.r;
-                            HorizontalLayout {
-                                padding-left: 4px;
-                                spacing: 12px;
-                                Rectangle {
-                                    width: 20px;
-                                    height: 20px;
-                                    y: (parent.height - self.height) / 2;
-                                    border-radius: 4px;
-                                    border-width: 2px;
-                                    border-color: t.selected ? Theme.accent : Theme.border;
-                                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: t.selected ? Theme.accent : transparent; }
-                                }
-                                Text { text: t.name; color: Theme.text; font-size: 15px; vertical-alignment: center; overflow: elide; }
-                            }
-                            tt := TouchArea { clicked => { root.select-template(t.id); } }
-                        }
-                        Btn { text: "New template"; clicked => { root.new-template(); } }
-                    }
-                    if !root.opt-custom: VerticalLayout {
+                }
+                if !root.sheet-loading && root.sheet-error == "": VerticalLayout {
+                    // Header
+                    VerticalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
                         spacing: 0px;
-                        Section { text: "Additional settings"; }
-                        if !root.opt-audio: ValueRow { title: "Video format"; value: root.opt-video-format; clicked => { root.pick-option("video_format"); } }
-                        if !root.opt-audio: ValueRow { title: "Video quality"; value: root.opt-video-quality; clicked => { root.pick-option("video_quality"); } }
-                        if root.opt-audio: ValueRow { title: "Audio format"; value: root.opt-audio-format; clicked => { root.pick-option("audio_format"); } }
+                        Image { source: @image-url("icons/m/outlined_done_all.svg"); colorize: Theme.text; width: 24px; height: 24px; x: (parent.width - self.width) / 2; }
+                        Rectangle { height: 16px; }
+                        Text { text: "Configure before download"; font-size: 24px; color: Theme.text; horizontal-alignment: center; wrap: word-wrap; }
+                        Rectangle { height: 8px; }
+                        // DrawerSheetSubtitle
+                        SheetSubtitle { text: "Download type"; }
+                        if root.dl-types4: Flickable {
+                            height: 40px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                padding-left: 4px;
+                                padding-top: 4px;
+                                SheetChip { text: "Audio"; selected: root.dl-type == 0; clicked => { root.sheet-type(0); } }
+                                SheetChip { text: "Video"; selected: root.dl-type == 1; clicked => { root.sheet-type(1); } }
+                                SheetChip { text: "Playlist"; selected: root.dl-type == 2; clicked => { root.sheet-type(2); } }
+                                SheetChip { text: "Commands"; selected: root.dl-type == 3; clicked => { root.sheet-type(3); } }
+                            }
+                        }
+                        // SingleChoiceSegmentedButtonRow
+                        if !root.dl-types4: Rectangle {
+                            height: 40px;
+                            border-radius: 20px;
+                            border-width: 1px;
+                            border-color: Theme.outline;
+                            clip: true;
+                            HorizontalLayout {
+                                for t[i] in ["Audio", "Video", "Playlist"]: Rectangle {
+                                    background: root.dl-type == i ? Theme.secondary-container : transparent;
+                                    border-width: i > 0 ? 0px : 0px;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        spacing: 8px;
+                                        if root.dl-type == i: Image { source: @image-url("icons/m/outlined_check.svg"); colorize: Theme.on-secondary-container; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+                                        Text { text: t; color: root.dl-type == i ? Theme.on-secondary-container : Theme.text; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+                                    }
+                                    if i > 0: Rectangle { x: 0px; width: 1px; background: Theme.outline; }
+                                    TouchArea { clicked => { root.sheet-type(i); } }
+                                }
+                            }
+                        }
+                        if root.dl-type != 3: VerticalLayout {
+                            SheetSubtitle { text: "Format selection"; }
+                            ChoiceCard {
+                                title: "Preset";
+                                desc: root.preset-desc;
+                                icon: !root.use-fmt ? @image-url("icons/m/filled_settings_suggest.svg") : @image-url("icons/m/outlined_settings_suggest.svg");
+                                selected: !root.use-fmt;
+                                has-action: !root.use-fmt && root.dl-type != 2;
+                                action-icon: @image-url("icons/m/outlined_more_vert.svg");
+                                clicked => { if (!root.use-fmt && root.dl-type != 2) { root.sheet-preset-edit(); } else { root.sheet-mode(false); } }
+                            }
+                            ChoiceCard {
+                                title: "Custom";
+                                desc: "Choose from formats, subtitles, and customize further";
+                                icon: root.use-fmt ? @image-url("icons/m/filled_video_file.svg") : @image-url("icons/m/outlined_video_file.svg");
+                                selected: root.use-fmt;
+                                enabled: root.dl-type != 2;
+                                clicked => { root.sheet-mode(true); }
+                            }
+                        }
+                        if root.dl-type == 3: VerticalLayout {
+                            SheetSubtitle { text: "Template selection"; }
+                            Flickable {
+                                height: 40px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    padding-left: 4px;
+                                    padding-top: 4px;
+                                    AssistChip { icon: @image-url("icons/m/outlined_code.svg"); text: root.template-name; clicked => { root.sheet-template-pick(); } }
+                                    AssistChip { icon: @image-url("icons/m/outlined_new_label.svg"); text: "New template"; clicked => { root.new-template(); } }
+                                    AssistChip { icon: @image-url("icons/m/outlined_edit.svg"); text: "Edit \"" + root.template-name + "\""; clicked => { root.sheet-template-edit(); } }
+                                }
+                            }
+                        }
+                    }
+                    // ExpandableTitle
+                    Rectangle { height: 8px; }
+                    HorizontalLayout { padding-left: 20px; padding-right: 20px; Rectangle { height: 1px; background: Theme.border; } }
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 8px;
+                        Rectangle {
+                            height: 20px;
+                            Text { x: 24px; text: "Additional settings"; color: Theme.text; font-size: 14px; font-weight: 500; vertical-alignment: center; height: parent.height; }
+                            if !root.extra-open: Image { x: parent.width - 52px; y: 0px; source: @image-url("icons/m/outlined_expand_more.svg"); colorize: Theme.text; width: 20px; height: 20px; }
+                            TouchArea { enabled: !root.extra-open; clicked => { root.extra-open = true; } }
+                        }
+                        if root.extra-open: Flickable {
+                            height: 48px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-top: 16px;
+                                spacing: 8px;
+                                SheetChip { text: "Download subtitles"; selected: root.opt-subs; check: false; enabled: root.dl-type != 3; clicked => { root.sheet-chip("subtitle"); } }
+                                SheetChip { text: "Save thumbnail"; selected: root.opt-thumb; check: false; enabled: root.dl-type != 3; clicked => { root.sheet-chip("thumbnail"); } }
+                            }
+                        }
+                    }
+                    // ActionButtons
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 12px;
+                        spacing: 12px;
+                        alignment: end;
+                        Btn { text: "Cancel"; has-icon: true; icon: @image-url("icons/m/outlined_cancel.svg"); clicked => { root.close-sheet(); } }
+                        Btn {
+                            text: root.dl-type == 3 ? "Start" : (root.dl-type == 2 || root.use-fmt) ? "Continue" : "Download";
+                            has-icon: true;
+                            icon: root.dl-type == 3 ? @image-url("icons/m/filled_download_done.svg") : (root.dl-type == 2 || root.use-fmt) ? @image-url("icons/m/filled_arrow_forward.svg") : @image-url("icons/m/outlined_file_download.svg");
+                            primary: true;
+                            clicked => { root.sheet-go(); }
+                        }
                     }
                 }
-                Rectangle { height: 6px; }
-                HorizontalLayout {
-                    spacing: 10px;
-                    alignment: end;
-                    Btn { text: "Cancel"; has-icon: true; icon: @image-url("icons/m/outlined_cancel.svg"); clicked => { root.close-sheet(); } }
-                    Btn {
-                        text: "Download";
-                        has-icon: true;
-                        icon: @image-url("icons/m/filled_download_done.svg");
-                        primary: true;
-                        enabled: !root.sheet-loading && root.sheet-error == "";
-                        clicked => { root.start-download(); }
-                    }
-                }
+                Rectangle { height: 28px; }
             }
+        }
+    }
+
+    // VideoQuickSettingsDialog
+    Dialog {
+        open: root.vq-open;
+        title: "Edit preset";
+        icon: @image-url("icons/m/outlined_video_file.svg");
+        has-icon: true;
+        dismissed => { root.vq-open = false; }
+        SheetSubtitle { text: "Preferred video format"; left: 12px; top: 8px; }
+        for o[i] in [{ t: "Legacy", d: "Prefer MP4(H.264) formats for sharing to other apps" }, { t: "Quality", d: "Prefer AV1, VP9 or H.265 formats for watching in compatible apps" }]: Rectangle {
+            height: 72px;
+            background: vqa.pressed ? Theme.surface-hi : transparent;
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { width: 40px; Radio { x: 10px; y: (parent.height - self.height) / 2; on: root.vq-format == i + 1; } }
+                VerticalLayout { alignment: center; Text { text: o.t; color: Theme.text; font-size: 16px; } Text { text: o.d; color: Theme.muted; font-size: 12px; wrap: word-wrap; } }
+            }
+            vqa := TouchArea { clicked => { root.vq-format = i + 1; } }
+        }
+        SheetSubtitle { text: "Video resolution"; left: 12px; top: 8px; }
+        ValueRow { title: ""; value: root.vq-res; clicked => { root.vq-pick-res(); } }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Btn { text: "Cancel"; clicked => { root.vq-open = false; } }
+            Btn { text: "Save"; primary: true; clicked => { root.vq-save(); } }
+        }
+    }
+
+    // AudioQuickSettingsDialog
+    Dialog {
+        open: root.aq-open;
+        title: "Edit preset";
+        icon: @image-url("icons/m/outlined_audio_file.svg");
+        has-icon: true;
+        dismissed => { root.aq-open = false; }
+        if !root.aq-editing: VerticalLayout {
+            SheetSubtitle { text: "Presets"; left: 12px; top: 8px; }
+            Rectangle {
+                height: 72px;
+                background: aqa.pressed ? Theme.surface-hi : transparent;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { width: 40px; Radio { x: 10px; y: (parent.height - self.height) / 2; on: !root.aq-custom; } }
+                    VerticalLayout { alignment: center; Text { text: "Best quality"; color: Theme.text; font-size: 16px; } Text { text: "Download the best available format"; color: Theme.muted; font-size: 12px; wrap: word-wrap; } }
+                }
+                aqa := TouchArea { clicked => { root.aq-custom = false; } }
+            }
+            Rectangle {
+                height: 72px;
+                background: aqb.pressed ? Theme.surface-hi : transparent;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { width: 40px; Radio { x: 10px; y: (parent.height - self.height) / 2; on: root.aq-custom; } }
+                    VerticalLayout { alignment: center; horizontal-stretch: 1; Text { text: "Custom"; color: Theme.text; font-size: 16px; } Text { text: root.aq-desc; color: Theme.muted; font-size: 12px; wrap: word-wrap; } }
+                    if root.aq-custom: Rectangle { width: 1px; height: 32px; y: (parent.height - self.height) / 2; background: Theme.border; }
+                    if root.aq-custom: Rectangle {
+                        width: 48px;
+                        Image { source: @image-url("icons/m/outlined_settings.svg"); colorize: Theme.text; width: 24px; height: 24px; x: 12px; y: (parent.height - self.height) / 2; }
+                        TouchArea { clicked => { root.aq-editing = true; } }
+                    }
+                }
+                aqb := TouchArea { clicked => { root.aq-custom = true; } z: -1; }
+            }
+        }
+        if root.aq-editing: VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            SheetSubtitle { text: "Audio format"; left: 0px; top: 8px; }
+            ValueRow { title: ""; value: root.aq-format; clicked => { root.aq-pick-format(); } }
+            SheetSubtitle { text: "Audio quality"; left: 0px; top: 8px; }
+            ValueRow { title: ""; value: root.aq-quality; clicked => { root.aq-pick-quality(); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            if root.aq-editing: TextBtn { text: "Back"; clicked => { root.aq-editing = false; } }
+            TextBtn { text: "Cancel"; clicked => { root.aq-open = false; root.aq-editing = false; } }
+            TextBtn { text: "Save"; clicked => { root.aq-save(); } }
         }
     }
 

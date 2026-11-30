@@ -54,8 +54,6 @@ const SHORTCUTS: &[(&str, &str, &str, &str)] = &[
      "By default yt-dlp asks YouTube to reload a playlist with its deleted and private videos included. This option turns that off, so playlists contain only videos you can actually download."),
 ];
 
-const AUDIO_NONE: &str = "Not specified (default)";
-const AUDIO_CHOICES: &[&str] = &["Not specified (default)", "MP3", "M4A"];
 
 const SETTINGS_PAGES: &[(&str, &str, &str)] = &[
     ("general", "General", "Yt-dlp version, notification, playlist"),
@@ -118,6 +116,7 @@ struct Shared {
     meta: Mutex<HashMap<i32, Meta>>,
     files: Mutex<HashMap<i32, String>>,
     fmt: Mutex<Option<FormatCtx>>,
+    preset: Mutex<PresetEdit>,
     history: Mutex<History>,
     hfilter: Mutex<Filter>,
     hselected: Mutex<std::collections::HashSet<i32>>,
@@ -129,7 +128,6 @@ struct Shared {
     next_id: AtomicI32,
     probe_gen: AtomicU32,
     playlist: Mutex<Option<(String, Info)>>,
-    last_info: Mutex<Option<Info>>,
     apk: Mutex<Option<PathBuf>>,
     nav: Mutex<Vec<String>>,
     pending: Mutex<Pending>,
@@ -737,6 +735,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         meta: Mutex::new(HashMap::new()),
         files: Mutex::new(HashMap::new()),
         fmt: Mutex::new(None),
+        preset: Mutex::new(PresetEdit::default()),
         history: Mutex::new(History::load(&data_for_history)),
         hfilter: Mutex::new(Filter { extractor: -1, ..Default::default() }),
         hselected: Mutex::new(Default::default()),
@@ -748,7 +747,6 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         next_id: AtomicI32::new(1),
         probe_gen: AtomicU32::new(0),
         playlist: Mutex::new(None),
-        last_info: Mutex::new(None),
         apk: Mutex::new(None),
         nav: Mutex::new(vec!["home".into()]),
         pending: Mutex::new(Pending::None),
@@ -816,12 +814,8 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
 fn preview(ui: &App, sh: &Sh) {
     match std::env::var("ASENA_PREVIEW").as_deref() {
         Ok("sheet") => {
-            ui.set_info_title("Sample video title that is quite long and wraps onto a second line".into());
-            ui.set_info_detail("3:42 · Some Channel".into());
-            ui.set_opt_video_format("MP4".into());
-            ui.set_opt_video_quality("Best".into());
-            ui.set_opt_audio_format("M4A".into());
-            ui.set_sheet_open(true);
+            ui.set_url("https://www.youtube.com/watch?v=jNQXAC9IVRw".into());
+            ui.invoke_open_sheet("https://www.youtube.com/watch?v=jNQXAC9IVRw".into());
         }
         Ok("update") => {
             ui.set_update_state(2);
@@ -919,6 +913,62 @@ fn fetch_thumb(sh: &Shared, url: &str) -> Option<PathBuf> {
     }
 }
 
+/// Seal's `Config.downloadType` ordinals: Audio 0, Video 1, Playlist 2, Command 3.
+fn set_sheet_type(ui: &App, t: i32) {
+    ui.set_dl_type(t);
+    ui.set_opt_audio(t == 0);
+    ui.set_opt_playlist(t == 2);
+    ui.set_opt_custom(t == 3);
+    if t == 2 {
+        ui.set_use_fmt(false);
+    }
+}
+
+fn refresh_sheet(ui: &App, sh: &Sh) {
+    let st = sh.settings.lock().unwrap();
+    ui.set_preset_desc(
+        match ui.get_dl_type() {
+            0 => audio_preset_text(&st),
+            1 => video_preset_text(&st),
+            2 => "Download automatically using your format preferences".into(),
+            _ => String::new(),
+        }
+        .into(),
+    );
+    ui.set_opt_subs(st.on("subtitle"));
+    ui.set_opt_thumb(st.on("thumbnail"));
+    ui.set_template_name(st.selected().map(|t| t.name.clone()).unwrap_or_default().into());
+}
+
+/// `Action.FetchPlaylist`: a playlist goes to the selection page, a single video to the format page.
+fn fetch_playlist(ui: &App, sh: &Sh, url: &str) {
+    ui.set_sheet_loading(true);
+    ui.set_sheet_error("".into());
+    let gen = sh.probe_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let (weak, s, url) = (ui.as_weak(), sh.clone(), url.to_string());
+    std::thread::spawn(move || {
+        let prefs = Prefs::from_settings(&s.settings.lock().unwrap(), &s.data);
+        let res = s.engine.probe(&url, &prefs);
+        if s.probe_gen.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        ui_do(&weak, move |ui| {
+            ui.set_sheet_loading(false);
+            match res {
+                Err(e) => ui.set_sheet_error(e.into()),
+                Ok(info) => {
+                    ui.set_sheet_open(false);
+                    if info.is_playlist && info.count > 0 {
+                        open_playlist(ui, &s, &url, info);
+                    } else {
+                        open_formats(ui, &s, &url, false);
+                    }
+                }
+            }
+        });
+    });
+}
+
 fn wire_sheet(ui: &App, sh: &Sh) {
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_open_sheet(move |url| {
@@ -927,103 +977,224 @@ fn wire_sheet(ui: &App, sh: &Sh) {
             return;
         }
         let ui = weak.unwrap();
-        {
-            let st = s.settings.lock().unwrap();
-            ui.set_opt_audio(st.on("extract_audio"));
-            ui.set_opt_playlist(st.on("playlist"));
-            ui.set_opt_subs(st.on("subtitle"));
-            ui.set_opt_thumb(st.on("thumbnail"));
-            ui.set_opt_sponsor(st.on("sponsorblock"));
-            ui.set_opt_custom(st.use_custom_command);
-            ui.set_opt_video_format(st.get("video_format").into());
-            ui.set_opt_video_quality(st.get("video_quality").into());
-            ui.set_opt_audio_format(if st.on("audio_convert") { st.get("audio_convert_format") } else { AUDIO_NONE.to_string() }.into());
-        }
         refresh_templates(&ui, &s);
         if !s.settings.lock().unwrap().on("configure") {
             begin_download(&ui, &s, &url, None, None);
             return;
         }
-        ui.set_sheet_loading(true);
+        // Config: the saved type (only when "Use previous selection") and format selection
+        {
+            let st = s.settings.lock().unwrap();
+            let prev = st.get("download_type_init") == "Use previous selection";
+            let t = st.get("download_type").parse::<i32>().unwrap_or(1);
+            ui.set_dl_types4(st.use_custom_command);
+            ui.set_use_fmt(st.on("format_selection"));
+            drop(st);
+            set_sheet_type(&ui, if prev { t } else { -1 });
+        }
+        ui.set_extra_open(false);
+        ui.set_sheet_loading(false);
         ui.set_sheet_error("".into());
-        ui.set_info_title("".into());
-        ui.set_info_detail("".into());
-        ui.set_info_has_thumb(false);
+        refresh_sheet(&ui, &s);
         ui.set_sheet_open(true);
-        let gen = s.probe_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let (weak, s) = (ui.as_weak(), s.clone());
-        std::thread::spawn(move || {
-            let prefs = Prefs::from_settings(&s.settings.lock().unwrap(), &s.data);
-            let res = s.engine.probe(&url, &prefs);
-            if s.probe_gen.load(Ordering::SeqCst) != gen {
-                return;
-            }
-            let thumb = res.as_ref().ok().and_then(|i| fetch_thumb_any(&s, &engine::thumbnail_candidates(&i.video))).map(|(p, _)| p);
-            if let Ok(info) = &res {
-                *s.last_info.lock().unwrap() = Some(info.clone());
-            }
-            ui_do(&weak, move |ui| {
-                ui.set_sheet_loading(false);
-                match res {
-                    Ok(info) => {
-                        ui.set_info_title(info.title.clone().into());
-                        let mut parts = vec![];
-                        if info.is_playlist {
-                            parts.push(format!("Playlist · {} items", info.count));
-                            ui.set_opt_playlist(true);
-                        } else if !info.duration.is_empty() {
-                            parts.push(info.duration.clone());
-                        }
-                        if !info.uploader.is_empty() {
-                            parts.push(info.uploader.clone());
-                        }
-                        ui.set_info_detail(parts.join(" · ").into());
-                        if let Some(img) = thumb.and_then(|p| Image::load_from_path(&p).ok()) {
-                            ui.set_info_thumb(img);
-                            ui.set_info_has_thumb(true);
-                        }
-                    }
-                    Err(e) => ui.set_sheet_error(e.into()),
-                }
-            });
-        });
     });
 
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_close_sheet(move || {
         s.probe_gen.fetch_add(1, Ordering::SeqCst);
-        weak.unwrap().set_sheet_open(false);
-    });
-
-    let (weak, s) = (ui.as_weak(), sh.clone());
-    ui.on_pick_option(move |key| {
         let ui = weak.unwrap();
-        let key = key.to_string();
-        let (title, opts, cur): (&str, &[&str], _) = match key.as_str() {
-            "video_format" => ("Preferred video format", settings::VIDEO_FORMATS, ui.get_opt_video_format()),
-            "video_quality" => ("Video quality", settings::VIDEO_QUALITY, ui.get_opt_video_quality()),
-            _ => ("Audio format", AUDIO_CHOICES, ui.get_opt_audio_format()),
-        };
-        let kd = key.clone();
-        *s.pending.lock().unwrap() = Pending::Sheet(key);
-        open_choice(&ui, &kd, title, opts, &cur);
-    });
-
-    let (weak, s) = (ui.as_weak(), sh.clone());
-    ui.on_start_download(move || {
-        let ui = weak.unwrap();
-        let info = s.last_info.lock().unwrap().clone();
-        let url = ui.get_url().trim().to_string();
+        ui.set_sheet_loading(false);
+        ui.set_sheet_error("".into());
         ui.set_sheet_open(false);
-        // Seal: a playlist goes to the selection page first
-        if let Some(i) = info.clone().filter(|i| i.is_playlist && i.count > 0) {
-            if ui.get_opt_playlist() && !ui.get_opt_custom() {
-                open_playlist(&ui, &s, &url, i);
-                return;
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_sheet_type(move |t| {
+        let ui = weak.unwrap();
+        set_sheet_type(&ui, t);
+        refresh_sheet(&ui, &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_sheet_mode(move |m| {
+        let ui = weak.unwrap();
+        ui.set_use_fmt(m);
+        refresh_sheet(&ui, &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_sheet_chip(move |key| {
+        let ui = weak.unwrap();
+        s.settings.lock().unwrap().toggle(&key);
+        s.save();
+        refresh_sheet(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_sheet_template_pick(move || {
+        let ui = weak.unwrap();
+        let (names, cur) = {
+            let st = s.settings.lock().unwrap();
+            (st.templates.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), st.selected().map(|t| t.name.clone()).unwrap_or_default())
+        };
+        let refs: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+        *s.pending.lock().unwrap() = Pending::Sheet("template".into());
+        open_choice(&ui, "template", "Template selection", &refs, &cur);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_sheet_template_edit(move || {
+        let ui = weak.unwrap();
+        let id = s.settings.lock().unwrap().selected().map(|t| t.id);
+        if let Some(id) = id {
+            ui.set_sheet_open(false);
+            open_editor(&ui, &s, id);
+        }
+    });
+
+    // Preset ⋮ → the quick settings dialog of the current type
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_sheet_preset_edit(move || {
+        let ui = weak.unwrap();
+        let st = s.settings.lock().unwrap().clone();
+        let mut e = PresetEdit {
+            video_format: st.idx("video_format", settings::VIDEO_FORMATS),
+            video_res: st.idx("video_quality", settings::VIDEO_QUALITY),
+            custom: st.get("custom_audio_preset") == "1",
+            format: st.get("audio_format_preferred").parse().unwrap_or(0),
+            convert: st.on("audio_convert"),
+            convert_format: st.idx("audio_convert_format", settings::AUDIO_CONVERT),
+            quality: st.get("audio_quality").parse().unwrap_or(0),
+        };
+        e.quality = e.quality.min(5);
+        match ui.get_dl_type() {
+            1 => {
+                ui.set_vq_format(e.video_format as i32 + 1);
+                ui.set_vq_res(settings::VIDEO_QUALITY[e.video_res.min(7)].into());
+                *s.preset.lock().unwrap() = e;
+                ui.set_vq_open(true);
+            }
+            0 => {
+                ui.set_aq_custom(e.custom);
+                ui.set_aq_editing(false);
+                *s.preset.lock().unwrap() = e;
+                refresh_audio_preset(&ui, &s);
+                ui.set_aq_open(true);
+            }
+            _ => {}
+        }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_vq_pick_res(move || {
+        let ui = weak.unwrap();
+        *s.pending.lock().unwrap() = Pending::Sheet("vq_res".into());
+        open_choice(&ui, "vq_res", "Video resolution", settings::VIDEO_QUALITY, &ui.get_vq_res());
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_vq_save(move || {
+        let ui = weak.unwrap();
+        let res = settings::VIDEO_QUALITY.iter().position(|o| *o == ui.get_vq_res().as_str()).unwrap_or(0);
+        {
+            let mut st = s.settings.lock().unwrap();
+            st.set("video_format", settings::VIDEO_FORMATS[(ui.get_vq_format() as usize).clamp(1, 2) - 1]);
+            st.set("video_quality", settings::VIDEO_QUALITY[res]);
+        }
+        s.save();
+        ui.set_vq_open(false);
+        refresh_sheet(&ui, &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_aq_pick_format(move || {
+        let ui = weak.unwrap();
+        *s.pending.lock().unwrap() = Pending::Sheet("aq_format".into());
+        open_choice(&ui, "aq_format", "Audio format", AUDIO_FORMATS, &ui.get_aq_format());
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_aq_pick_quality(move || {
+        let ui = weak.unwrap();
+        *s.pending.lock().unwrap() = Pending::Sheet("aq_quality".into());
+        open_choice(&ui, "aq_quality", "Audio quality", AUDIO_QUALITY, &ui.get_aq_quality());
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_aq_save(move || {
+        let ui = weak.unwrap();
+        let mut e = s.preset.lock().unwrap().clone();
+        e.custom = ui.get_aq_custom();
+        {
+            let mut st = s.settings.lock().unwrap();
+            st.set("custom_audio_preset", if e.custom { "1" } else { "0" });
+            st.set("audio_quality", e.quality.to_string());
+            st.set("audio_format_preferred", e.format.to_string());
+            st.set("audio_convert", if e.convert { "1" } else { "0" });
+            st.set("audio_convert_format", settings::AUDIO_CONVERT[e.convert_format.min(1)]);
+        }
+        s.save();
+        ui.set_aq_open(false);
+        ui.set_aq_editing(false);
+        refresh_sheet(&ui, &s);
+    });
+
+    // Continue / Download / Start
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_sheet_go(move || sheet_go(&weak.unwrap(), &s));
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_sheet_retry(move || sheet_go(&weak.unwrap(), &s));
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_sheet_copy_error(move || {
+        let ui = weak.unwrap();
+        let url = ui.get_url().to_string();
+        let report = format!("Asena {}\nyt-dlp {}\nURL: {}\n{}", crate::APP_VERSION, s.engine.ytdlp_version().unwrap_or_default(), url, ui.get_sheet_error());
+        platform::copy_text(&report);
+        toast(&ui, "Error report copied to clipboard");
+    });
+}
+
+/// The three buttons of `ActionButtons`: save the config, then Start (command), Continue (fetch) or Download.
+fn sheet_go(ui: &App, s: &Sh) {
+    let url = ui.get_url().trim().to_string();
+    let t = ui.get_dl_type();
+    if url.is_empty() || t < 0 || (t == 3 && !ui.get_dl_types4()) {
+        return;
+    }
+    {
+        let mut st = s.settings.lock().unwrap();
+        st.set("download_type", t.to_string());
+        st.set("format_selection", if ui.get_use_fmt() { "1" } else { "0" });
+    }
+    s.save();
+    match t {
+        3 => {
+            ui.set_sheet_open(false);
+            begin_download(ui, s, &url, None, None);
+        }
+        2 => fetch_playlist(ui, s, &url),
+        _ if ui.get_use_fmt() => open_formats(ui, s, &url, t == 0),
+        _ => {
+            ui.set_sheet_open(false);
+            begin_download(ui, s, &url, None, None);
+        }
+    }
+}
+
+fn refresh_audio_preset(ui: &App, sh: &Sh) {
+    let e = sh.preset.lock().unwrap().clone();
+    let mut tmp = sh.settings.lock().unwrap().clone();
+    tmp.set("custom_audio_preset", "1");
+    tmp.set("audio_quality", e.quality.to_string());
+    tmp.set("audio_format_preferred", e.format.to_string());
+    tmp.set("audio_convert", if e.convert { "1" } else { "0" });
+    tmp.set("audio_convert_format", settings::AUDIO_CONVERT[e.convert_format.min(1)]);
+    ui.set_aq_desc(audio_preset_text(&tmp).into());
+    ui.set_aq_format(
+        if e.convert {
+            AUDIO_FORMATS[2 + e.convert_format.min(1)]
+        } else {
+            match e.format {
+                1 => "OPUS",
+                2 => "M4A",
+                _ => "Not specified (default)",
             }
         }
-        begin_download(&ui, &s, &url, info, None);
-    });
+        .into(),
+    );
+    ui.set_aq_quality(AUDIO_QUALITY[e.quality.min(5)].into());
 }
 
 fn choice_desc(key: &str, option: &str) -> &'static str {
@@ -1235,20 +1406,6 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>, items: Optio
     prefs.merge_to_mkv = ui.get_opt_subs() || st.on("merge_to_mkv");
     prefs.create_thumbnail = ui.get_opt_thumb();
     prefs.sponsor_block = ui.get_opt_sponsor();
-    let pos = |list: &[&str], v: SharedString| list.iter().position(|o| *o == v.as_str()).unwrap_or(0);
-    prefs.video_format = pos(settings::VIDEO_FORMATS, ui.get_opt_video_format()) + 1;
-    prefs.video_resolution = pos(settings::VIDEO_QUALITY, ui.get_opt_video_quality());
-    match ui.get_opt_audio_format().as_str() {
-        "MP3" => {
-            prefs.convert_audio = true;
-            prefs.audio_convert_format = 0;
-        }
-        "M4A" => {
-            prefs.convert_audio = true;
-            prefs.audio_convert_format = 1;
-        }
-        _ => prefs.convert_audio = false,
-    }
     let custom = ui.get_opt_custom().then(|| st.selected().map(|t| t.template.clone())).flatten();
     let _ = std::fs::create_dir_all(sh.data.join("tmp"));
 
@@ -1645,6 +1802,52 @@ fn restart_task(sh: &Sh, weak: &Weak<App>, id: i32) {
     }
 }
 
+/// The audio preset dialog edits a copy; Save writes it to the settings.
+#[derive(Default, Clone)]
+struct PresetEdit {
+    custom: bool,
+    /// 0 any, 1 opus, 2 m4a
+    format: usize,
+    convert: bool,
+    /// 0 mp3, 1 m4a
+    convert_format: usize,
+    /// 0 best .. 5 lowest
+    quality: usize,
+    video_format: usize,
+    video_res: usize,
+}
+
+const AUDIO_QUALITY: &[&str] = &["Best quality", "192 Kbps", "128 Kbps", "64 Kbps", "32 Kbps", "Lowest bitrate"];
+const AUDIO_FORMATS: &[&str] = &["OPUS", "M4A", "Convert to mp3", "Convert to m4a"];
+
+fn video_preset_text(st: &settings::Settings) -> String {
+    if st.on("format_sorting") && !st.get("sorting_fields").is_empty() {
+        return st.get("sorting_fields");
+    }
+    let f = if st.idx("video_format", settings::VIDEO_FORMATS) == 1 { "Quality" } else { "Legacy" };
+    let res = settings::VIDEO_QUALITY.get(st.idx("video_quality", settings::VIDEO_QUALITY)).copied().unwrap_or("Best quality");
+    format!("Prefer {f}, {res}")
+}
+
+fn audio_preset_text(st: &settings::Settings) -> String {
+    if st.on("format_sorting") && !st.get("sorting_fields").is_empty() {
+        return st.get("sorting_fields");
+    }
+    if st.get("custom_audio_preset") != "1" {
+        return "Best quality".into();
+    }
+    if st.on("audio_convert") {
+        return format!("Convert to {}", st.get("audio_convert_format").to_uppercase());
+    }
+    let fmt = match st.get("audio_format_preferred").as_str() {
+        "2" => Some("Prefer M4A"),
+        "1" => Some("Prefer OPUS"),
+        _ => None,
+    };
+    let q = AUDIO_QUALITY[st.get("audio_quality").parse::<usize>().unwrap_or(0).min(5)];
+    [fmt, Some(q)].into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
 /// Everything the format page needs while it is open.
 struct FormatCtx {
     url: String,
@@ -1656,6 +1859,7 @@ struct FormatCtx {
     suggested: Vec<(String, String)>,
     others: Vec<(String, String)>,
     duration: f64,
+    audio: bool,
 }
 
 fn cell_for(f: &crate::engine::Format, index: usize, selected: bool, role: i32, duration: f64) -> FormatCell {
@@ -1728,8 +1932,7 @@ fn format_lines(c: &FormatCtx, audio_mode: bool) -> Vec<FormatLine> {
 fn refresh_formats(ui: &App, sh: &Sh) {
     let g = sh.fmt.lock().unwrap();
     let Some(c) = g.as_ref() else { return };
-    let audio_mode = sh.settings.lock().unwrap().on("extract_audio");
-    ui.set_fmt_lines(model(format_lines(c, audio_mode)));
+    ui.set_fmt_lines(model(format_lines(c, c.audio)));
     ui.set_fmt_can_download(c.sel.can_download());
     ui.set_fmt_title(if c.title.is_empty() { c.info.title.clone() } else { c.title.clone() }.into());
     ui.set_fmt_author(c.info.uploader.clone().or(c.info.channel.clone()).unwrap_or_default().into());
@@ -1740,14 +1943,19 @@ fn refresh_formats(ui: &App, sh: &Sh) {
 }
 
 /// `FetchFormats` then the format page: reads the link's info (with its formats) and opens the page.
-fn open_formats(ui: &App, sh: &Sh, url: &str) {
+fn open_formats(ui: &App, sh: &Sh, url: &str, audio: bool) {
     ui.set_sheet_loading(true);
     ui.set_sheet_error("".into());
     ui.set_sheet_open(true);
+    let gen = sh.probe_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let (weak, s, url) = (ui.as_weak(), sh.clone(), url.to_string());
     std::thread::spawn(move || {
-        let prefs = Prefs::from_settings(&s.settings.lock().unwrap(), &s.data);
+        let mut prefs = Prefs::from_settings(&s.settings.lock().unwrap(), &s.data);
+        prefs.extract_audio = audio;
         let res = s.engine.video_info(&url, &prefs, None);
+        if s.probe_gen.load(Ordering::SeqCst) != gen {
+            return;
+        }
         let thumb = res.as_ref().ok().and_then(|i| fetch_thumb_any(&s, &engine::thumbnail_candidates(i))).map(|(p, _)| p);
         ui_do(&weak, move |ui| {
             ui.set_sheet_loading(false);
@@ -1769,7 +1977,7 @@ fn open_formats(ui: &App, sh: &Sh, url: &str) {
                     } else {
                         Vec::new()
                     };
-                    let merge = !st.on("extract_audio") && st.on("multi_audio_stream");
+                    let merge = !audio && st.on("multi_audio_stream");
                     let duration = info.duration.unwrap_or(0.0);
                     *s.fmt.lock().unwrap() = Some(FormatCtx {
                         url: url.clone(),
@@ -1780,6 +1988,7 @@ fn open_formats(ui: &App, sh: &Sh, url: &str) {
                         suggested: sug,
                         others: oth,
                         duration,
+                        audio,
                     });
                     match thumb.and_then(|p| Image::load_from_path(&p).ok()) {
                         Some(img) => {
@@ -1945,7 +2154,7 @@ fn enqueue_with_formats(ui: &App, sh: &Sh, c: FormatCtx) {
     let (id_str, merge, audio_only) = c.sel.format_id();
     prefs.format_id = id_str;
     prefs.merge_audio_stream = merge;
-    prefs.extract_audio = prefs.extract_audio || audio_only;
+    prefs.extract_audio = c.audio || audio_only;
     prefs.new_title = c.title.clone();
     if !c.subs_chosen.is_empty() {
         prefs.download_subtitle = true;
@@ -2429,7 +2638,7 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                 }
             }
             Kind::Switch => {
-                let v = s.settings.lock().unwrap().toggle(&key);
+                s.settings.lock().unwrap().toggle(&key);
                 s.save();
                 refresh_prefs(&ui, &s);
             }
@@ -2522,20 +2731,43 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                     refresh_prefs(&ui, &s);
                 }
             }
-            Pending::Sheet(key) => {
-                let list: &[&str] = match key.as_str() {
-                    "video_format" => settings::VIDEO_FORMATS,
-                    "video_quality" => settings::VIDEO_QUALITY,
-                    _ => AUDIO_CHOICES,
-                };
-                if let Some(v) = list.get(i as usize) {
-                    match key.as_str() {
-                        "video_format" => ui.set_opt_video_format((*v).into()),
-                        "video_quality" => ui.set_opt_video_quality((*v).into()),
-                        _ => ui.set_opt_audio_format((*v).into()),
+            Pending::Sheet(key) => match key.as_str() {
+                "template" => {
+                    let id = s.settings.lock().unwrap().templates.get(i as usize).map(|t| t.id);
+                    if let Some(id) = id {
+                        s.settings.lock().unwrap().selected_template = id;
+                        s.save();
+                        refresh_templates(&ui, &s);
+                        refresh_sheet(&ui, &s);
                     }
                 }
-            }
+                "vq_res" => {
+                    if let Some(v) = settings::VIDEO_QUALITY.get(i as usize) {
+                        ui.set_vq_res((*v).into());
+                    }
+                }
+                "aq_format" => {
+                    {
+                        let mut e = s.preset.lock().unwrap();
+                        match i {
+                            0 | 1 => {
+                                e.format = i as usize + 1;
+                                e.convert = false;
+                            }
+                            n => {
+                                e.convert = true;
+                                e.convert_format = n as usize - 2;
+                            }
+                        }
+                    }
+                    refresh_audio_preset(&ui, &s);
+                }
+                "aq_quality" => {
+                    s.preset.lock().unwrap().quality = i as usize;
+                    refresh_audio_preset(&ui, &s);
+                }
+                _ => {}
+            },
             Pending::Choice(key, opts) => {
                 if let Some(v) = opts.get(i as usize) {
                     if key == "dark_theme" {
@@ -3018,7 +3250,7 @@ fn bootstrap(weak: Weak<App>, sh: Sh) {
                 // debug only: ASENA_AUTODL=<link>[,<link>...] starts those downloads once the engine is ready
                 #[cfg(debug_assertions)]
                 if let Ok(u) = std::env::var("ASENA_FORMATS") {
-                    open_formats(ui, &s2, &u);
+                    open_formats(ui, &s2, &u, false);
                 }
                 if let Ok(list) = std::env::var("ASENA_AUTODL") {
                     for u in list.split(',') {

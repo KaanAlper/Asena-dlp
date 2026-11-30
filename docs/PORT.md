@@ -29,7 +29,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [~] `ui/component/DialogItems.kt` (216 lines) — radio items done, checkbox/switch items not
 - [~] `ui/component/Dialogs.kt` (331 lines) — SealDialog done
 - [ ] `ui/component/DownloadQueueItem.kt` (354 lines)
-- [ ] `ui/component/FormatItem.kt` (557 lines)
+- [~] `ui/component/FormatItem.kt` (557 lines) — cards done (no long-press copy on suggested), preview header done
 - [ ] `ui/component/IconButtons.kt` (68 lines)
 - [ ] `ui/component/ModalBottomSheetM2.kt` (184 lines)
 - [ ] `ui/component/ModalBottomSheetM3.kt` (67 lines)
@@ -53,9 +53,9 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/download/NotificationPermissionDialog.kt` (39 lines)
 - [x] `ui/page/download/PlaylistSelectionDialog.kt` (115 lines)
 - [ ] `ui/page/downloadv2/ActionSheet.kt` (517 lines)
-- [ ] `ui/page/downloadv2/configure/DownloadDialogV2.kt` (1177 lines)
-- [ ] `ui/page/downloadv2/configure/DownloadDialogViewModel.kt` (236 lines)
-- [ ] `ui/page/downloadv2/configure/FormatPage.kt` (1089 lines)
+- [~] `ui/page/downloadv2/configure/DownloadDialogV2.kt` (1177 lines) — type chips/segmented, Preset+Custom cards, additional settings (cookies chip needs cookie profiles), action buttons, error page, quick dialogs
+- [~] `ui/page/downloadv2/configure/DownloadDialogViewModel.kt` (236 lines)
+- [~] `ui/page/downloadv2/configure/FormatPage.kt` (1089 lines) — missing: clip range slider, split by chapter, thumbnail dialog, abs hint
 - [ ] `ui/page/downloadv2/configure/InputUrlDialog.kt` (548 lines)
 - [~] `ui/page/downloadv2/configure/PlaylistSelectionPage.kt` (390 lines) — preset sheet after selection missing
 - [ ] `ui/page/downloadv2/DownloadPageV2.kt` (815 lines)
@@ -77,7 +77,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/settings/directory/DirectoryPreferenceDialog.kt` (101 lines)
 - [~] `ui/page/settings/directory/DownloadDirectoryPreferences.kt` (615 lines) — SD card and output template dialog missing
 - [ ] `ui/page/settings/format/DownloadFormatPreferences.kt` (422 lines)
-- [ ] `ui/page/settings/format/FormatSettingDialogs.kt` (982 lines)
+- [~] `ui/page/settings/format/FormatSettingDialogs.kt` (982 lines)
 - [x] `ui/page/settings/format/SubtitlePreference.kt` (253 lines)
 - [ ] `ui/page/settings/general/AdvancedSettingDialogs.kt` (102 lines)
 - [~] `ui/page/settings/general/GeneralDownloadPreferences.kt` (543 lines) — sponsorblock categories dialog and archive editor are simpler

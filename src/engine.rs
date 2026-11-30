@@ -333,6 +333,10 @@ pub struct Prefs {
     /// Seal's `formatIdString`: ids picked on the format page, joined with `+`.
     pub format_id: String,
     pub new_title: String,
+    /// Seal's `useCustomAudioPreset`, `audioFormat` (0 any, 1 opus, 2 m4a) and `audioQuality` (0 best .. 5 lowest).
+    pub use_custom_audio_preset: bool,
+    pub audio_format: usize,
+    pub audio_quality: usize,
     // where things live
     pub video_dir: String,
     pub audio_dir: String,
@@ -393,6 +397,9 @@ impl Prefs {
             debug: s.on("debug"),
             format_id: String::new(),
             new_title: String::new(),
+            use_custom_audio_preset: s.get("custom_audio_preset") == "1",
+            audio_format: s.get("audio_format_preferred").parse().unwrap_or(0),
+            audio_quality: s.get("audio_quality").parse().unwrap_or(0),
             video_dir: s.dir("video"),
             audio_dir: s.dir("audio"),
             private_dir: s.dir("private"),
@@ -582,9 +589,22 @@ fn connect(a: &str, b: &str) -> String {
     }
 }
 
-fn audio_format_sorter(_p: &Prefs) -> String {
-    // useCustomAudioPreset defaults to false and the page that sets it is commented out in Seal.
-    String::new()
+fn audio_format_sorter(p: &Prefs) -> String {
+    if !p.use_custom_audio_preset {
+        return String::new();
+    }
+    let format = match p.audio_format {
+        2 => "acodec:aac",
+        1 => "acodec:opus",
+        _ => "",
+    };
+    let quality = match p.audio_quality {
+        1 => "abr~192",
+        2 => "abr~128",
+        3 => "abr~64",
+        _ => "",
+    };
+    connect(format, quality)
 }
 
 fn video_format_sorter(p: &Prefs) -> String {
@@ -1072,6 +1092,19 @@ mod tests {
         assert!(a.contains(&"--audio-multistreams".into()));
         assert!(!a.contains(&"-S".into()));
         assert!(has(&a, &["--replace-in-metadata", "title", ".+", "My title"]));
+    }
+
+    #[test]
+    fn custom_audio_preset_builds_the_sorter() {
+        let (mut o, _) = opts();
+        assert_eq!(audio_format_sorter(&o.prefs), "");
+        o.prefs.use_custom_audio_preset = true;
+        o.prefs.audio_format = 2;
+        o.prefs.audio_quality = 2;
+        assert_eq!(audio_format_sorter(&o.prefs), "acodec:aac,abr~128");
+        o.prefs.audio_format = 0;
+        o.prefs.audio_quality = 4;
+        assert_eq!(audio_format_sorter(&o.prefs), "");
     }
 
     #[test]
