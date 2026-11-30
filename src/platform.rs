@@ -70,7 +70,7 @@ mod imp {
 
     /// Android 12+: the wallpaper colours the system exposes as `system_accent1_200` and friends.
     /// Returns primary, secondary, surface and surfaceVariant of the dark dynamic scheme.
-    pub fn system_dynamic_keys() -> Option<[u32; 4]> {
+    pub fn system_dynamic_keys() -> Option<[u32; 5]> {
         with_env(|env, act| {
             let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
             if sdk < 31 {
@@ -79,8 +79,8 @@ mod imp {
             let res = env
                 .call_method(act, "getResources", "()Landroid/content/res/Resources;", &[])?
                 .l()?;
-            let mut out = [0u32; 4];
-            for (i, name) in ["system_accent1_200", "system_accent2_200", "system_neutral1_900", "system_neutral2_700"].iter().enumerate() {
+            let mut out = [0u32; 5];
+            for (i, name) in ["system_accent1_200", "system_accent2_200", "system_accent3_200", "system_neutral1_900", "system_neutral2_700"].iter().enumerate() {
                 let n = jstr(env, name)?;
                 let t = jstr(env, "color")?;
                 let p = jstr(env, "android")?;
@@ -422,7 +422,7 @@ mod imp {
     pub fn native_lib_dir() -> Option<PathBuf> {
         None
     }
-    pub fn system_dynamic_keys() -> Option<[u32; 4]> {
+    pub fn system_dynamic_keys() -> Option<[u32; 5]> {
         None
     }
     pub fn take_shared_text() -> Option<String> {

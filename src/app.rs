@@ -4,7 +4,8 @@ use crate::engine::{self, DlOpts, Engine, Ev, Info, Prefs, TaskCtl, VideoInfo};
 use crate::queue::{self, Action, DState};
 use crate::settings::{self, template_has, template_toggle, Kind, Settings, Template, DEFS};
 use crate::history::{self, Entry, Filter, History};
-use crate::{platform, text, theme, update, App, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
+use crate::formats::Selection;
+use crate::{platform, text, theme, update, App, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -96,6 +97,7 @@ enum Pending {
     Sheet(String),
     Choice(String, &'static [&'static str]),
     Confirm(String),
+    Rename,
     Text(String),
     Archive,
 }
@@ -115,6 +117,7 @@ struct Shared {
     opts: Mutex<HashMap<i32, DlOpts>>,
     meta: Mutex<HashMap<i32, Meta>>,
     files: Mutex<HashMap<i32, String>>,
+    fmt: Mutex<Option<FormatCtx>>,
     history: Mutex<History>,
     hfilter: Mutex<Filter>,
     hselected: Mutex<std::collections::HashSet<i32>>,
@@ -609,6 +612,9 @@ fn apply_theme(ui: &App, st: &Settings) {
     t.set_on_accent_container(col(sc.on_primary_container));
     t.set_container_high(col(sc.surface_container_high));
     t.set_container_lowest(col(sc.surface_container_lowest));
+    t.set_secondary(col(sc.secondary));
+    t.set_tertiary(col(sc.tertiary));
+    t.set_tertiary_container(col(sc.tertiary_container));
     t.set_secondary_container(col(sc.secondary_container));
     t.set_on_secondary_container(col(sc.on_secondary_container));
     t.set_action_bg(col((sc.on_secondary_fixed & 0x00FF_FFFF) | 0xAD00_0000));
@@ -730,6 +736,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         opts: Mutex::new(HashMap::new()),
         meta: Mutex::new(HashMap::new()),
         files: Mutex::new(HashMap::new()),
+        fmt: Mutex::new(None),
         history: Mutex::new(History::load(&data_for_history)),
         hfilter: Mutex::new(Filter { extractor: -1, ..Default::default() }),
         hselected: Mutex::new(Default::default()),
@@ -766,6 +773,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     wire_templates(&ui, &sh);
     wire_playlist(&ui, &sh);
     wire_history(&ui, &sh);
+    wire_formats(&ui, &sh);
     wire_confirm(&ui, &sh);
     wire_updates(&ui, &sh);
 
@@ -1637,6 +1645,353 @@ fn restart_task(sh: &Sh, weak: &Weak<App>, id: i32) {
     }
 }
 
+/// Everything the format page needs while it is open.
+struct FormatCtx {
+    url: String,
+    info: VideoInfo,
+    sel: Selection,
+    title: String,
+    /// Subtitle codes chosen, and the ones offered (suggested first, then the rest).
+    subs_chosen: Vec<String>,
+    suggested: Vec<(String, String)>,
+    others: Vec<(String, String)>,
+    duration: f64,
+}
+
+fn cell_for(f: &crate::engine::Format, index: usize, selected: bool, role: i32, duration: f64) -> FormatCell {
+    let (l1, l2) = f.lines(duration);
+    FormatCell {
+        index: index as i32,
+        title: if f.format.is_empty() { f.id.clone() } else { f.format.clone() }.into(),
+        l1: l1.into(),
+        l2: l2.into(),
+        video: f.has_video(),
+        audio: f.has_audio(),
+        selected,
+        role,
+    }
+}
+
+/// Section numbers the UI sends back: 0 suggested, 1 audio only, 2 video only, 3 video + audio.
+fn format_lines(c: &FormatCtx, audio_mode: bool) -> Vec<FormatLine> {
+    let empty = FormatCell { index: 0, title: "".into(), l1: "".into(), l2: "".into(), video: false, audio: false, selected: false, role: 0 };
+    let line = |kind, text: &str, action: String, role, section| FormatLine { kind, text: text.into(), action: action.into(), role, section, a: empty.clone(), b: empty.clone(), has_b: false };
+    let mut out = Vec::new();
+    let sel = &c.sel;
+    if !sel.suggested.is_empty() {
+        out.push(line(0, "Suggested", String::new(), 0, 0));
+        let size: f64 = sel.suggested.iter().map(|f| f.file_size.unwrap_or(f.tbr.unwrap_or(0.0) * c.duration * 125.0)).sum();
+        let title = sel.suggested.iter().map(|f| f.format.clone()).collect::<Vec<_>>().join(" + ");
+        let mut l = line(2, "", String::new(), 0, 0);
+        l.a = FormatCell {
+            index: 0,
+            title: title.into(),
+            l1: format!("{}", history::file_size_text(size as u64)).into(),
+            l2: [c.info.ext.clone().unwrap_or_default().to_uppercase()].join(" ").into(),
+            video: sel.suggested.iter().any(|f| f.has_video()),
+            audio: sel.suggested.iter().any(|f| f.has_audio()),
+            selected: sel.suggested_selected,
+            role: 0,
+        };
+        out.push(l);
+    }
+    let mut section = |out: &mut Vec<FormatLine>, title: &str, role: i32, sec: i32, list: &[crate::engine::Format], limit: usize, picked: &dyn Fn(usize) -> bool| {
+        if list.is_empty() {
+            return;
+        }
+        let action = if limit < list.len() { format!("Show all {} items", list.len()) } else { String::new() };
+        out.push(line(0, title, action, role, sec));
+        let shown = list.len().min(limit);
+        for pair in (0..shown).collect::<Vec<_>>().chunks(2) {
+            let mut l = line(1, "", String::new(), role, sec);
+            l.a = cell_for(&list[pair[0]], pair[0], picked(pair[0]), role, c.duration);
+            if let Some(j) = pair.get(1) {
+                l.b = cell_for(&list[*j], *j, picked(*j), role, c.duration);
+                l.has_b = true;
+            }
+            out.push(l);
+        }
+    };
+    section(&mut out, "Audio", 1, 1, &sel.audio_only, sel.limit_audio_only, &|i| sel.sel_audio_only.contains(&i));
+    if !audio_mode {
+        section(&mut out, "Video only", 2, 2, &sel.video_only, sel.limit_video_only, &|i| sel.sel_video_only == Some(i));
+    }
+    section(&mut out, "Video", 0, 3, &sel.video_audio, sel.limit_video_audio, &|i| sel.sel_video_audio == Some(i));
+    if !audio_mode && !sel.audio_only.is_empty() && !sel.video_only.is_empty() {
+        let mut l = line(3, "ABS_HINT", String::new(), 0, 0);
+        l.text = "Video-only formats have no sound. Pick one together with an audio format and Asena will merge them.".into();
+        out.push(l);
+    }
+    out
+}
+
+fn refresh_formats(ui: &App, sh: &Sh) {
+    let g = sh.fmt.lock().unwrap();
+    let Some(c) = g.as_ref() else { return };
+    let audio_mode = sh.settings.lock().unwrap().on("extract_audio");
+    ui.set_fmt_lines(model(format_lines(c, audio_mode)));
+    ui.set_fmt_can_download(c.sel.can_download());
+    ui.set_fmt_title(if c.title.is_empty() { c.info.title.clone() } else { c.title.clone() }.into());
+    ui.set_fmt_author(c.info.uploader.clone().or(c.info.channel.clone()).unwrap_or_default().into());
+    ui.set_fmt_duration(if c.duration > 0.0 { engine::clock(c.duration as u64) } else { String::new() }.into());
+    ui.set_fmt_can_split(c.info.chapters.as_ref().map(|v| !v.is_empty()).unwrap_or(false));
+    let chips: Vec<SubChip> = c.suggested.iter().map(|(code, name)| SubChip { code: code.clone().into(), name: name.clone().into(), selected: c.subs_chosen.contains(code) }).collect();
+    ui.set_fmt_subs(model(chips));
+}
+
+/// `FetchFormats` then the format page: reads the link's info (with its formats) and opens the page.
+fn open_formats(ui: &App, sh: &Sh, url: &str) {
+    ui.set_sheet_loading(true);
+    ui.set_sheet_error("".into());
+    ui.set_sheet_open(true);
+    let (weak, s, url) = (ui.as_weak(), sh.clone(), url.to_string());
+    std::thread::spawn(move || {
+        let prefs = Prefs::from_settings(&s.settings.lock().unwrap(), &s.data);
+        let res = s.engine.video_info(&url, &prefs, None);
+        let thumb = res.as_ref().ok().and_then(|i| fetch_thumb_any(&s, &engine::thumbnail_candidates(i))).map(|(p, _)| p);
+        ui_do(&weak, move |ui| {
+            ui.set_sheet_loading(false);
+            match res {
+                Err(e) => ui.set_sheet_error(e.into()),
+                Ok(info) => {
+                    let all = info.all_formats();
+                    if all.is_empty() {
+                        ui.set_sheet_error("This link has no formats to choose from".into());
+                        return;
+                    }
+                    let st = s.settings.lock().unwrap().clone();
+                    // downloadSubtitle: start with the languages that match the saved pattern
+                    let (sug, oth) = info.subtitle_langs();
+                    let chosen: Vec<String> = if st.on("subtitle") {
+                        let pat = st.get("sub_lang");
+                        let re: Vec<regex::Regex> = pat.split(',').filter_map(|p| regex::Regex::new(&format!("^(?:{})$", p.trim())).ok()).collect();
+                        sug.iter().chain(oth.iter()).filter(|(k, _)| re.iter().any(|r| r.is_match(k))).map(|(k, _)| k.clone()).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let merge = !st.on("extract_audio") && st.on("multi_audio_stream");
+                    let duration = info.duration.unwrap_or(0.0);
+                    *s.fmt.lock().unwrap() = Some(FormatCtx {
+                        url: url.clone(),
+                        sel: Selection::new(all, info.suggested(), merge),
+                        info,
+                        title: String::new(),
+                        subs_chosen: chosen,
+                        suggested: sug,
+                        others: oth,
+                        duration,
+                    });
+                    match thumb.and_then(|p| Image::load_from_path(&p).ok()) {
+                        Some(img) => {
+                            ui.set_fmt_thumb(img);
+                            ui.set_fmt_has_thumb(true);
+                        }
+                        None => ui.set_fmt_has_thumb(false),
+                    }
+                    ui.set_sheet_open(false);
+                    refresh_formats(ui, &s);
+                    ui.set_page(6);
+                }
+            }
+        });
+    });
+}
+
+fn wire_formats(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_click(move |sec, i| {
+        if let Some(c) = s.fmt.lock().unwrap().as_mut() {
+            let i = i as usize;
+            match sec {
+                0 => c.sel.click_suggested(),
+                1 => c.sel.click_audio_only(i),
+                2 => c.sel.click_video_only(i),
+                _ => c.sel.click_video_audio(i),
+            }
+        }
+        refresh_formats(&weak.unwrap(), &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_copy(move |sec, i| {
+        let ui = weak.unwrap();
+        let url = s.fmt.lock().unwrap().as_ref().and_then(|c| {
+            let list = match sec { 1 => &c.sel.audio_only, 2 => &c.sel.video_only, _ => &c.sel.video_audio };
+            list.get(i as usize).map(|f| f.url.clone())
+        });
+        if let Some(u) = url.filter(|u| !u.is_empty()) {
+            platform::copy_text(&u);
+            toast(&ui, "Link copied to clipboard");
+        }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_show_all(move |sec| {
+        if let Some(c) = s.fmt.lock().unwrap().as_mut() {
+            match sec {
+                1 => c.sel.limit_audio_only = usize::MAX,
+                2 => c.sel.limit_video_only = usize::MAX,
+                _ => c.sel.limit_video_audio = usize::MAX,
+            }
+        }
+        refresh_formats(&weak.unwrap(), &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_close(move || {
+        *s.fmt.lock().unwrap() = None;
+        weak.unwrap().set_page(0);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_thumbnail(move || {
+        if let Some(c) = s.fmt.lock().unwrap().as_ref() {
+            if let Some(u) = engine::thumbnail_candidates(&c.info).first() {
+                platform::open_url(u);
+            }
+        }
+        let _ = &weak;
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_rename(move || {
+        let ui = weak.unwrap();
+        let cur = s.fmt.lock().unwrap().as_ref().map(|c| if c.title.is_empty() { c.info.title.clone() } else { c.title.clone() }).unwrap_or_default();
+        *s.pending.lock().unwrap() = Pending::Rename;
+        ui.set_text_title("Rename".into());
+        ui.set_text_multiline(false);
+        ui.set_text_body("".into());
+        ui.set_text_label("Title".into());
+        ui.set_text_suffix("".into());
+        ui.set_text_error("".into());
+        ui.set_text_hint("".into());
+        ui.set_text_mono(false);
+        ui.set_text_extras(false);
+        if let Some(img) = load_icon("outlined_edit") {
+            ui.set_text_icon(img);
+            ui.set_text_has_icon(true);
+        }
+        ui.set_text_value(cur.into());
+        ui.set_text_open(true);
+    });
+    ui.on_fmt_split(|| {});
+
+    // subtitles: the chips of the suggested ones, and the dialog with all of them
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_sub(move |code| {
+        if let Some(c) = s.fmt.lock().unwrap().as_mut() {
+            let code = code.to_string();
+            if let Some(p) = c.subs_chosen.iter().position(|x| *x == code) {
+                c.subs_chosen.remove(p);
+            } else {
+                c.subs_chosen.push(code);
+            }
+        }
+        refresh_formats(&weak.unwrap(), &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_subs_all(move || {
+        let ui = weak.unwrap();
+        ui.set_subs_search("".into());
+        refresh_subs_dialog(&ui, &s);
+        ui.set_subs_open(true);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_subs_toggle(move |code| {
+        if let Some(c) = s.fmt.lock().unwrap().as_mut() {
+            let code = code.to_string();
+            if let Some(p) = c.subs_chosen.iter().position(|x| *x == code) {
+                c.subs_chosen.remove(p);
+            } else {
+                c.subs_chosen.push(code);
+            }
+        }
+        refresh_subs_dialog(&weak.unwrap(), &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_subs_search_edited(move || refresh_subs_dialog(&weak.unwrap(), &s));
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_subs_confirm(move || {
+        let ui = weak.unwrap();
+        ui.set_subs_open(false);
+        refresh_formats(&ui, &s);
+    });
+    let weak = ui.as_weak();
+    ui.on_subs_dismiss(move || weak.unwrap().set_subs_open(false));
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_fmt_download(move || {
+        let ui = weak.unwrap();
+        let Some(c) = s.fmt.lock().unwrap().take() else { return };
+        enqueue_with_formats(&ui, &s, c);
+        ui.set_page(0);
+    });
+}
+
+/// The dialog lists the suggested languages first, then the others; chosen ones come to the top.
+fn refresh_subs_dialog(ui: &App, sh: &Sh) {
+    let g = sh.fmt.lock().unwrap();
+    let Some(c) = g.as_ref() else { return };
+    let q = ui.get_subs_search().to_lowercase();
+    let all: Vec<&(String, String)> = c.suggested.iter().chain(c.others.iter()).collect();
+    ui.set_subs_searchable(all.len() > 5);
+    let mut rows: Vec<&&(String, String)> = all
+        .iter()
+        .filter(|(k, n)| q.is_empty() || k.to_lowercase().contains(&q) || n.to_lowercase().contains(&q))
+        .collect();
+    rows.sort_by_key(|(k, _)| !c.subs_chosen.contains(k)); // sortedWithSelection: chosen first, stable
+    ui.set_subs_all(model(rows.iter().map(|(k, n)| SubChip { code: k.clone().into(), name: n.clone().into(), selected: c.subs_chosen.contains(k) }).collect()));
+}
+
+/// `TaskFactory.createWithConfigurations`: the task starts as ReadyWithInfo, since the info is in hand.
+fn enqueue_with_formats(ui: &App, sh: &Sh, c: FormatCtx) {
+    let st = sh.settings.lock().unwrap().clone();
+    let mut prefs = Prefs::from_settings(&st, &sh.data);
+    let (id_str, merge, audio_only) = c.sel.format_id();
+    prefs.format_id = id_str;
+    prefs.merge_audio_stream = merge;
+    prefs.extract_audio = prefs.extract_audio || audio_only;
+    prefs.new_title = c.title.clone();
+    if !c.subs_chosen.is_empty() {
+        prefs.download_subtitle = true;
+        let auto = c.subs_chosen.iter().any(|k| c.others.iter().any(|(o, _)| o == k) && !c.suggested.iter().any(|(s, _)| s == k));
+        prefs.auto_subtitle = auto || prefs.auto_subtitle;
+        prefs.subtitle_language = c.subs_chosen.join(",");
+    }
+    let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
+    let _ = std::fs::create_dir_all(sh.data.join("tmp"));
+    let opts = DlOpts {
+        url: c.info.original_url.clone().unwrap_or(c.url.clone()),
+        prefs,
+        custom: None,
+        playlist_url: String::new(),
+        playlist_item: 0,
+        path_file: sh.data.join("tmp").join(format!("task-{id}.txt")).to_string_lossy().into_owned(),
+    };
+    let title = if c.title.is_empty() { c.info.title.clone() } else { c.title.clone() };
+    let uploader = c.info.uploader.clone().or(c.info.channel.clone()).unwrap_or_default();
+    sh.opts.lock().unwrap().insert(id, opts);
+    sh.meta.lock().unwrap().insert(id, Meta { url: c.url.clone(), title: title.clone(), uploader: uploader.clone() });
+    sh.infos.lock().unwrap().insert(id, c.info.clone());
+    sh.states.lock().unwrap().insert(id, DState::ReadyWithInfo);
+    sh.order.lock().unwrap().push(id);
+    let thumb = fetch_thumb_any(sh, &engine::thumbnail_candidates(&c.info)).and_then(|(p, _)| Image::load_from_path(&p).ok());
+    let m = ui.get_tasks();
+    if let Some(vm) = m.as_any().downcast_ref::<VecModel<TaskItem>>() {
+        vm.insert(
+            0,
+            TaskItem {
+                id,
+                title: title.into(),
+                uploader: uploader.into(),
+                duration: c.info.duration.map(|d| engine::clock(d as u64)).unwrap_or_default().into(),
+                detail: "Enqueued".into(),
+                progress: 0.0,
+                state: ENQUEUED,
+                has_thumb: thumb.is_some(),
+                thumb: thumb.unwrap_or_default(),
+            },
+        );
+    }
+    save_backup(sh, ui);
+    pump(sh, &ui.as_weak());
+}
+
 fn file_len(p: &str) -> u64 {
     std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
 }
@@ -2191,7 +2546,7 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                     refresh_prefs(&ui, &s);
                 }
             }
-            Pending::Text(_) | Pending::Archive | Pending::Confirm(_) | Pending::None => {}
+            Pending::Text(_) | Pending::Archive | Pending::Confirm(_) | Pending::Rename | Pending::None => {}
         }
     });
     let weak = ui.as_weak();
@@ -2241,6 +2596,12 @@ fn wire_prefs(ui: &App, sh: &Sh) {
             }
             Pending::Archive => {
                 let _ = std::fs::write(s.data.join("archive.txt"), v.as_str());
+            }
+            Pending::Rename => {
+                if let Some(c) = s.fmt.lock().unwrap().as_mut() {
+                    c.title = v.trim().to_string();
+                }
+                refresh_formats(&ui, &s);
             }
             _ => {}
         }
@@ -2656,6 +3017,9 @@ fn bootstrap(weak: Weak<App>, sh: Sh) {
                 ui.set_engine_ready(true);
                 // debug only: ASENA_AUTODL=<link>[,<link>...] starts those downloads once the engine is ready
                 #[cfg(debug_assertions)]
+                if let Ok(u) = std::env::var("ASENA_FORMATS") {
+                    open_formats(ui, &s2, &u);
+                }
                 if let Ok(list) = std::env::var("ASENA_AUTODL") {
                     for u in list.split(',') {
                         begin_download(ui, &s2, u.trim(), None, None);

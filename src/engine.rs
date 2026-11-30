@@ -330,6 +330,9 @@ pub struct Prefs {
     pub merge_audio_stream: bool,
     pub merge_to_mkv: bool,
     pub debug: bool,
+    /// Seal's `formatIdString`: ids picked on the format page, joined with `+`.
+    pub format_id: String,
+    pub new_title: String,
     // where things live
     pub video_dir: String,
     pub audio_dir: String,
@@ -388,6 +391,8 @@ impl Prefs {
             merge_audio_stream: s.on("multi_audio_stream"),
             merge_to_mkv: (download_subtitle && embed_subtitle) || s.on("merge_to_mkv"),
             debug: s.on("debug"),
+            format_id: String::new(),
+            new_title: String::new(),
             video_dir: s.dir("video"),
             audio_dir: s.dir("audio"),
             private_dir: s.dir("private"),
@@ -432,6 +437,22 @@ pub struct VideoInfo {
     pub kind: Option<String>,
     #[serde(default)]
     pub entries: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub formats: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub requested_formats: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub requested_downloads: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub subtitles: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default)]
+    pub automatic_captions: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default)]
+    pub chapters: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub acodec: Option<String>,
+    #[serde(default)]
+    pub ext: Option<String>,
 }
 
 /// What the UI shows about a link (Seal's playlist-or-video info).
@@ -457,6 +478,100 @@ pub struct DlOpts {
     pub playlist_item: usize,
     /// yt-dlp appends the final file path here once it is moved into place.
     pub path_file: String,
+}
+
+/// The fields of one yt-dlp format that the format page shows (Seal's `Format`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Format {
+    pub id: String,
+    pub format: String,
+    pub ext: String,
+    pub vcodec: String,
+    pub acodec: String,
+    pub tbr: Option<f64>,
+    pub file_size: Option<f64>,
+    pub url: String,
+}
+
+impl Format {
+    pub fn from_json(v: &serde_json::Value) -> Format {
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let n = |k: &str| v.get(k).and_then(|x| x.as_f64());
+        Format {
+            id: s("format_id"),
+            format: s("format"),
+            ext: s("ext"),
+            vcodec: s("vcodec"),
+            acodec: s("acodec"),
+            tbr: n("tbr"),
+            file_size: n("filesize").or(n("filesize_approx")),
+            url: s("url"),
+        }
+    }
+
+    /// `containsVideo` / `containsAudio`: a codec that is neither "none" nor unknown.
+    pub fn has_video(&self) -> bool {
+        !self.vcodec.is_empty() && self.vcodec != "none"
+    }
+    pub fn has_audio(&self) -> bool {
+        !self.acodec.is_empty() && self.acodec != "none"
+    }
+
+    /// The text under a format's title: size and bitrate, then container and codecs.
+    pub fn lines(&self, duration: f64) -> (String, String) {
+        let size = self.file_size.or(self.tbr.map(|t| t * duration * 125.0)).unwrap_or(0.0);
+        let tbr = match self.tbr {
+            None => String::new(),
+            Some(t) if t < 1024.0 => format!("{t:.1} Kbps"),
+            Some(t) => format!("{:.2} Mbps", t / 1024.0),
+        };
+        let size_text = crate::history::file_size_text(size as u64);
+        let first = connect_with(&size_text, &tbr, " ");
+        let v = self.vcodec.split('.').next().unwrap_or("");
+        let a = self.acodec.split('.').next().unwrap_or("");
+        let codec = [v, a].iter().filter(|c| !c.is_empty()).cloned().collect::<Vec<_>>().join(" ");
+        let codec = if codec.trim().is_empty() { String::new() } else { format!("({codec})") };
+        (first, connect_with(&self.ext, &codec, " ").to_uppercase())
+    }
+}
+
+fn connect_with(a: &str, b: &str, d: &str) -> String {
+    [a, b].iter().filter(|x| !x.trim().is_empty()).cloned().collect::<Vec<_>>().join(d)
+}
+
+impl VideoInfo {
+    pub fn all_formats(&self) -> Vec<Format> {
+        self.formats.iter().flatten().map(Format::from_json).collect()
+    }
+
+    /// `requestedFormats`, or the ones of `requestedDownloads`: what yt-dlp would pick by itself.
+    pub fn suggested(&self) -> Vec<Format> {
+        if let Some(r) = self.requested_formats.as_ref().filter(|r| !r.is_empty()) {
+            return r.iter().map(Format::from_json).collect();
+        }
+        self.requested_downloads
+            .iter()
+            .flatten()
+            .flat_map(|d| d.get("requested_formats").and_then(|r| r.as_array()).cloned().unwrap_or_default())
+            .map(|v| Format::from_json(&v))
+            .collect()
+    }
+
+    /// Subtitle languages with their display names, manually made ones first (`suggestedSubtitleMap`).
+    pub fn subtitle_langs(&self) -> (Vec<(String, String)>, Vec<(String, String)>) {
+        let name = |v: &serde_json::Value, code: &str| {
+            v.as_array().and_then(|a| a.first()).and_then(|f| f.get("name")).and_then(|n| n.as_str()).unwrap_or(code).to_string()
+        };
+        let subs: Vec<(String, String)> = self.subtitles.iter().flat_map(|m| m.iter()).map(|(k, v)| (k.clone(), name(v, k))).collect();
+        let autos: Vec<(String, String)> = self.automatic_captions.iter().flat_map(|m| m.iter()).map(|(k, v)| (k.clone(), name(v, k))).collect();
+        if !subs.is_empty() {
+            let others = autos;
+            (subs, others)
+        } else {
+            let (orig, others): (Vec<_>, Vec<_>) = autos.into_iter().partition(|(k, _)| k.ends_with("-orig"));
+            (orig, others)
+        }
+    }
 }
 
 fn connect(a: &str, b: &str) -> String {
@@ -533,7 +648,14 @@ fn enable_cookies(a: &mut Vec<String>, p: &Prefs) {
 /// `addOptionsForVideoDownloads` (without format selection by id, which needs the format page).
 fn video_options(a: &mut Vec<String>, p: &Prefs) {
     add(a, &["--add-metadata", "--no-embed-info-json"]);
-    apply_format_sorter(a, p, &format_sorter(p));
+    if !p.format_id.is_empty() {
+        add(a, &["-f", &p.format_id]);
+        if p.merge_audio_stream {
+            add(a, &["--audio-multistreams"]);
+        }
+    } else {
+        apply_format_sorter(a, p, &format_sorter(p));
+    }
     if p.download_subtitle {
         auto_subs(a, p);
         if !p.subtitle_language.is_empty() {
@@ -569,7 +691,12 @@ fn audio_options(a: &mut Vec<String>, p: &Prefs, playlist_url: &str, config: Opt
         }
         convert_subs(a, p);
     }
-    if p.convert_audio {
+    if !p.format_id.is_empty() {
+        add(a, &["-f", &p.format_id]);
+        if p.merge_audio_stream {
+            add(a, &["--audio-multistreams"]);
+        }
+    } else if p.convert_audio {
         add(a, &["--audio-format", if p.audio_convert_format == 1 { "m4a" } else { "mp3" }]);
     } else {
         apply_format_sorter(a, p, &audio_format_sorter(p));
@@ -696,6 +823,9 @@ pub fn build_download_args(o: &DlOpts, info: &VideoInfo, config_file: Option<&st
         path.push_str(info.extractor_key.as_deref().unwrap_or(""));
     }
     add(&mut a, &["-P", &path]);
+    if !p.new_title.is_empty() {
+        add(&mut a, &["--replace-in-metadata", "title", ".+", &p.new_title]);
+    }
     add(&mut a, &["-P", &format!("temp:{}", p.temp_dir)]);
     output.push_str(&p.output_template);
     add(&mut a, &["-o", &output]);
@@ -929,6 +1059,28 @@ mod tests {
         assert!(has(&a, &["-r", "500K"]));
         std::fs::write(&o.prefs.archive_file, "youtube abc\n").unwrap();
         assert!(build_download_args(&o, &v, None).is_err());
+    }
+
+    #[test]
+    fn chosen_format_ids_replace_the_sorter() {
+        let (mut o, v) = opts();
+        o.prefs.format_id = "137+251".into();
+        o.prefs.merge_audio_stream = true;
+        o.prefs.new_title = "My title".into();
+        let a = build_download_args(&o, &v, None).unwrap();
+        assert!(has(&a, &["-f", "137+251"]));
+        assert!(a.contains(&"--audio-multistreams".into()));
+        assert!(!a.contains(&"-S".into()));
+        assert!(has(&a, &["--replace-in-metadata", "title", ".+", "My title"]));
+    }
+
+    #[test]
+    fn format_lines_read_like_seal() {
+        let f = Format { id: "251".into(), format: "251 - audio only".into(), ext: "webm".into(), vcodec: "none".into(), acodec: "opus".into(), tbr: Some(128.0), file_size: Some(2_000_000.0), url: String::new() };
+        assert!(f.has_audio() && !f.has_video());
+        let (a, b) = f.lines(180.0);
+        assert_eq!(a, "1.91 MB 128.0 Kbps");
+        assert_eq!(b, "WEBM (NONE OPUS)");
     }
 
     #[test]

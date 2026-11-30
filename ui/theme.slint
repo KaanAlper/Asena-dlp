@@ -15,6 +15,9 @@ export global Theme {
     in-out property <color> on-accent-container: #e2e2e2;
     in-out property <color> container-high: #2a2a2a;
     in-out property <color> container-lowest: #0e0e0e;
+    in-out property <color> secondary: #c6c6c6;
+    in-out property <color> tertiary: #c6c6c6;
+    in-out property <color> tertiary-container: #474747;
     in-out property <color> secondary-container: #474747;
     in-out property <color> on-secondary-container: #e2e2e2;
     in-out property <color> action-bg: #000000ad;
@@ -62,6 +65,36 @@ export struct HistoryRow {
     is-audio: bool,
     thumb: image,
     has-thumb: bool,
+    selected: bool,
+}
+
+export struct FormatCell {
+    index: int,
+    title: string,
+    l1: string,
+    l2: string,
+    video: bool,
+    audio: bool,
+    selected: bool,
+    // 0 primary, 1 audio (secondary), 2 video only (tertiary)
+    role: int,
+}
+
+export struct FormatLine {
+    // 0 header, 1 pair of cards, 2 one wide card, 3 hint text
+    kind: int,
+    text: string,
+    action: string,
+    role: int,
+    section: int,
+    a: FormatCell,
+    b: FormatCell,
+    has-b: bool,
+}
+
+export struct SubChip {
+    code: string,
+    name: string,
     selected: bool,
 }
 

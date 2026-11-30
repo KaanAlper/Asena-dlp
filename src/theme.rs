@@ -139,6 +139,9 @@ pub struct Scheme {
     pub on_primary: u32,
     pub primary_container: u32,
     pub on_primary_container: u32,
+    pub secondary: u32,
+    pub tertiary: u32,
+    pub tertiary_container: u32,
     pub secondary_container: u32,
     pub on_secondary_container: u32,
     pub surface_container_lowest: u32,
@@ -158,14 +161,15 @@ pub fn scheme(seed: u32, style_index: usize, light: bool, high_contrast: bool) -
         high_contrast,
         &|t| transform(seed, t, st.accent1),
         &|t| transform(seed, t, st.accent2),
+        &|t| transform(seed, t, st.accent3),
         &|t| transform(seed, t, st.neutral1),
         &|t| transform(seed, t, st.neutral2),
     )
 }
 
 /// The same scheme from the system's dynamic colours (`ColorScheme.toTonalPalettes`): each palette is the
-/// key colour at other tones. `keys` = primary, secondary, surface, surfaceVariant of the dark system scheme.
-pub fn scheme_from_keys(keys: [u32; 4], light: bool, high_contrast: bool) -> Scheme {
+/// key colour at other tones. `keys` = primary, secondary, tertiary, surface, surfaceVariant of the dark system scheme.
+pub fn scheme_from_keys(keys: [u32; 5], light: bool, high_contrast: bool) -> Scheme {
     build(
         light,
         high_contrast,
@@ -173,6 +177,7 @@ pub fn scheme_from_keys(keys: [u32; 4], light: bool, high_contrast: bool) -> Sch
         &|t| transform(keys[1], t, KEEP),
         &|t| transform(keys[2], t, KEEP),
         &|t| transform(keys[3], t, KEEP),
+        &|t| transform(keys[4], t, KEEP),
     )
 }
 
@@ -181,6 +186,7 @@ fn build(
     high_contrast: bool,
     a1: &dyn Fn(f64) -> u32,
     a2: &dyn Fn(f64) -> u32,
+    a3: &dyn Fn(f64) -> u32,
     n1: &dyn Fn(f64) -> u32,
     n2: &dyn Fn(f64) -> u32,
 ) -> Scheme {
@@ -196,6 +202,9 @@ fn build(
             on_primary: a1(100.0),
             primary_container: a1(90.0),
             on_primary_container: a1(10.0),
+            secondary: a2(40.0),
+            tertiary: a3(40.0),
+            tertiary_container: a3(90.0),
             secondary_container: a2(90.0),
             on_secondary_container: a2(10.0),
             surface_container_lowest: n1(100.0),
@@ -218,6 +227,9 @@ fn build(
             on_primary: a1(20.0),
             primary_container: a1(30.0),
             on_primary_container: a1(90.0),
+            secondary: a2(80.0),
+            tertiary: a3(80.0),
+            tertiary_container: a3(30.0),
             secondary_container: a2(30.0),
             on_secondary_container: a2(90.0),
             surface_container_lowest: n1(4.0),
