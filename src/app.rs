@@ -1839,8 +1839,8 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>, items: Optio
         toast(ui, "Allow \"All files access\" for Asena, then download again.");
         return;
     }
-    if sh.settings.lock().unwrap().on("notification") {
-        platform::request_notification_permission();
+    if sh.settings.lock().unwrap().on("notification") && !platform::notifications_permitted() {
+        ui.set_notif_perm_open(true);
     }
     let st = sh.settings.lock().unwrap().clone();
     // Seal: the configure dialog edits the DownloadPreferences of this one download.
@@ -2995,16 +2995,55 @@ fn wire_history(ui: &App, sh: &Sh) {
         let f = s.hfilter.lock().unwrap().clone();
         let sel = s.hselected.lock().unwrap().clone();
         let h = s.history.lock().unwrap();
-        let list: Vec<&Entry> = if sel.is_empty() { h.visible(&f) } else { h.visible(&f).into_iter().filter(|e| sel.contains(&e.id)).collect() };
-        platform::copy_text(&History::export(&list));
-        toast(&ui, &format!("Exported {} item(s)", list.len()));
+        let count = if sel.is_empty() { h.visible(&f).len() } else { h.visible(&f).into_iter().filter(|e| sel.contains(&e.id)).count() };
+        ui.set_hist_export_count(count as i32);
+        ui.set_hist_export_open(true);
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
-    ui.on_hist_import(move || {
+    ui.on_hist_export_go(move || {
         let ui = weak.unwrap();
-        let Some(text) = platform::paste_text() else {
-            toast(&ui, "Nothing to import on the clipboard");
-            return;
+        let f = s.hfilter.lock().unwrap().clone();
+        let sel = s.hselected.lock().unwrap().clone();
+        let h = s.history.lock().unwrap();
+        let list: Vec<&Entry> = if sel.is_empty() { h.visible(&f) } else { h.visible(&f).into_iter().filter(|e| sel.contains(&e.id)).collect() };
+        let count = list.len();
+        let is_urls = ui.get_hist_export_type() == 1;
+        let payload = if is_urls {
+            list.iter().map(|e| e.url.as_str()).collect::<Vec<_>>().join("\n")
+        } else {
+            History::export(&list)
+        };
+        if ui.get_hist_export_dest() == 0 {
+            let ext = if is_urls { "txt" } else { "json" };
+            let path = s.data.join(format!("asena_history_backup.{ext}"));
+            let _ = std::fs::create_dir_all(&s.data);
+            match std::fs::write(&path, &payload) {
+                Ok(()) => toast(&ui, &format!("Exported {count} item(s) to {}", path.display())),
+                Err(e) => toast(&ui, &format!("Export failed: {e}")),
+            }
+        } else {
+            platform::copy_text(&payload);
+            toast(&ui, &format!("Exported {count} item(s)"));
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_hist_import(move || {
+        weak.unwrap().set_hist_import_open(true);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_hist_import_go(move || {
+        let ui = weak.unwrap();
+        let text = if ui.get_hist_import_dest() == 0 {
+            let path = s.data.join("asena_history_backup.json");
+            match std::fs::read_to_string(&path) {
+                Ok(t) => t,
+                Err(_) => return toast(&ui, "No backup file found"),
+            }
+        } else {
+            match platform::paste_text() {
+                Some(t) => t,
+                None => return toast(&ui, "Nothing to import on the clipboard"),
+            }
         };
         let n = {
             let mut h = s.history.lock().unwrap();
@@ -3014,6 +3053,13 @@ fn wire_history(ui: &App, sh: &Sh) {
         };
         refresh_history(&ui, &s);
         toast(&ui, &format!("Imported {n} item(s) to download history"));
+    });
+    ui.on_notif_perm_allow(|| platform::request_notification_permission());
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_notif_perm_disable(move || {
+        s.settings.lock().unwrap().set("notification", "0");
+        s.save();
+        refresh_prefs(&weak.unwrap(), &s);
     });
 }
 

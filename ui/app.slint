@@ -698,6 +698,17 @@ export component App inherits Window {
     in-out property <bool> hist-remove-open: false;
     in property <string> hist-remove-body;
     in-out property <bool> hist-delete-file: false;
+    in-out property <bool> hist-export-open: false;
+    in property <int> hist-export-count: 0;
+    in-out property <int> hist-export-type: 0;
+    in-out property <int> hist-export-dest: 1;
+    in-out property <bool> hist-import-open: false;
+    in-out property <int> hist-import-dest: 1;
+    in-out property <bool> notif-perm-open: false;
+    callback hist-export-go();
+    callback hist-import-go();
+    callback notif-perm-allow();
+    callback notif-perm-disable();
     callback hist-open();
     callback hist-close();
     callback hist-click(int);
@@ -3228,6 +3239,96 @@ export component App inherits Window {
             spacing: 8px;
             TextBtn { text: "Close"; clicked => { root.welcome-dismiss(); } }
             TextBtn { text: "Open settings"; clicked => { root.welcome-settings(); } }
+        }
+    }
+
+    // ExportDialog (ExportImportDialog.kt)
+    Dialog {
+        open: root.hist-export-open;
+        title: "Export download history?";
+        icon: @image-url("icons/m/outlined_drive_file_move.svg");
+        has-icon: true;
+        dismissed => { root.hist-export-open = false; }
+        Text {
+            text: "Exporting " + root.hist-export-count + " item(s) from download history. Downloaded files and preferences won't be backed up.";
+            color: Theme.text;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+        SheetSubtitle { text: "Backup type"; left: 0px; top: 8px; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            SheetChip { text: "Full backup"; selected: root.hist-export-type == 0; clicked => { root.hist-export-type = 0; } }
+            SheetChip { text: "Video link"; selected: root.hist-export-type == 1; clicked => { root.hist-export-type = 1; } }
+        }
+        SheetSubtitle { text: "Export to"; left: 0px; top: 8px; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            SheetChip { text: "File"; selected: root.hist-export-dest == 0; clicked => { root.hist-export-dest = 0; } }
+            SheetChip { text: "Clipboard"; selected: root.hist-export-dest == 1; clicked => { root.hist-export-dest = 1; } }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            Btn { text: "Cancel"; clicked => { root.hist-export-open = false; } }
+            Btn { text: "Export"; primary: true; clicked => { root.hist-export-open = false; root.hist-export-go(); } }
+        }
+    }
+
+    // ImportDialog (ExportImportDialog.kt)
+    Dialog {
+        open: root.hist-import-open;
+        title: "Import download history?";
+        icon: @image-url("icons/m/outlined_restore.svg");
+        has-icon: true;
+        dismissed => { root.hist-import-open = false; }
+        Text {
+            text: "Downloaded files won't be imported. You'll need to download them back manually";
+            color: Theme.text;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+        SheetSubtitle { text: "Backup type"; left: 0px; top: 8px; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            SheetChip { text: "Full backup"; selected: true; clicked => {} }
+        }
+        SheetSubtitle { text: "Import from"; left: 0px; top: 8px; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            SheetChip { text: "File"; selected: root.hist-import-dest == 0; clicked => { root.hist-import-dest = 0; } }
+            SheetChip { text: "Clipboard"; selected: root.hist-import-dest == 1; clicked => { root.hist-import-dest = 1; } }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            Btn { text: "Cancel"; clicked => { root.hist-import-open = false; } }
+            Btn { text: "Import"; primary: true; clicked => { root.hist-import-open = false; root.hist-import-go(); } }
+        }
+    }
+
+    // NotificationPermissionDialog (NotificationPermissionDialog.kt)
+    Dialog {
+        open: root.notif-perm-open;
+        title: "Enable notifications?";
+        icon: @image-url("icons/m/outlined_notifications_active.svg");
+        has-icon: true;
+        dismissed => { root.notif-perm-open = false; }
+        Text {
+            text: "The app needs your permission to post notifications about download status and progress.";
+            color: Theme.text;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            Btn { text: "Disable"; clicked => { root.notif-perm-open = false; root.notif-perm-disable(); } }
+            Btn { text: "Okay"; primary: true; clicked => { root.notif-perm-open = false; root.notif-perm-allow(); } }
         }
     }
 

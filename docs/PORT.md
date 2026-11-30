@@ -50,7 +50,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/download/DownloadSettingsDialog.kt` (622 lines)
 - [ ] `ui/page/download/HomePageViewModel.kt` (145 lines)
 - [ ] `ui/page/download/MeteredNetworkDialog.kt` (60 lines)
-- [ ] `ui/page/download/NotificationPermissionDialog.kt` (39 lines)
+- [x] `ui/page/download/NotificationPermissionDialog.kt` (39 lines)
 - [x] `ui/page/download/PlaylistSelectionDialog.kt` (115 lines)
 - [x] `ui/page/downloadv2/ActionSheet.kt` (517 lines)
 - [~] `ui/page/downloadv2/configure/DownloadDialogV2.kt` (1177 lines) — type chips/segmented, Preset+Custom cards, ConfigurePagePlaylistVariant (multi-link), additional settings (Cookies + CookiesQuickSettingsDialog, Subtitles, Thumbnail), action buttons, scrollable error page, quick dialogs
@@ -92,7 +92,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/settings/SettingsPage.kt` (245 lines)
 - [~] `ui/page/settings/troubleshooting/TroubleshootingPage.kt` (188 lines) — issue rows are not grouped in an outlined card
 - [ ] `ui/page/UpdateDialog.kt` (136 lines)
-- [~] `ui/page/videolist/ExportImportDialog.kt` (205 lines) — clipboard export/import wired on VideoListPage
+- [x] `ui/page/videolist/ExportImportDialog.kt` (205 lines)
 - [x] `ui/page/videolist/RemoveItemDialog.kt` (60 lines)
 - [x] `ui/page/videolist/VideoDetailDrawer.kt` (223 lines)
 - [x] `ui/page/videolist/VideoListPage.kt` (665 lines)
