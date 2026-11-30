@@ -43,7 +43,8 @@ pub const VIDEO_QUALITY: &[&str] = &[
     "Best quality", "2160p", "1440p", "1080p", "720p", "480p", "360p", "Lowest quality",
 ];
 pub const AUDIO_CONVERT: &[&str] = &["MP3", "M4A"];
-pub const SUB_CONVERT: &[&str] = &["Not specified (default)", "ASS", "SRT", "VTT", "LRC"];
+/// Seal: NOT_CONVERT, CONVERT_ASS=1, CONVERT_LRC=2, CONVERT_SRT=3, CONVERT_VTT=4 (`convert_to` strings).
+pub const SUB_CONVERT: &[&str] = &["Unconverted", "Convert to ass", "Convert to lrc", "Convert to srt", "Convert to vtt"];
 pub const CONCURRENT: &[&str] = &["1", "8", "16", "24"];
 pub const DOWNLOAD_TYPE: &[&str] = &["Use previous selection", "Audio", "Video", "Command"];
 pub const DARK_THEME: &[&str] = &["Follow system", "On", "Off"];
@@ -104,7 +105,7 @@ pub const DEFS: &[Def] = &[
     d("subtitle", "sub_lang", "Subtitle languages", "", Kind::Text, "en.*,.*-orig"),
     d("subtitle", "auto_subtitle", "Automatic captions", "", Kind::Switch, "0"),
     d("subtitle", "translated_subs", "Auto-translated captions", "", Kind::Switch, "0"),
-    d("subtitle", "convert_subtitle", "Convert subtitles", "", Kind::Choice(SUB_CONVERT), "Not specified (default)"),
+    d("subtitle", "convert_subtitle", "Convert subtitles", "", Kind::Choice(SUB_CONVERT), "Unconverted"),
     // ---- Network (NetworkPreferences.kt) ----
     d("network", "h_general", "General", "", Kind::Header, ""),
     d("network", "rate_limit", "Rate limit", "Limit the maximum download speed", Kind::SwitchDialog, "0"),

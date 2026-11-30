@@ -233,6 +233,12 @@ export component App inherits Window {
     in property <string> info-head;
     in property <string> info-flag;
     in property <string> info-body;
+    in property <bool> confirm-open: false;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <image> confirm-icon;
+    in property <bool> text-mono: false;
+    in property <bool> text-extras: false;
     in property <bool> ytdlp-open: false;
     in-out property <int> ytdlp-channel: 1;
     in-out property <int> ytdlp-interval: 2;
@@ -272,6 +278,10 @@ export component App inherits Window {
     callback pref-toggled(string);
     callback choice-confirmed();
     callback slider-confirmed();
+    callback confirm-yes();
+    callback confirm-no();
+    callback text-reset();
+    callback text-docs();
     callback ytdlp-confirmed();
     callback ytdlp-dismissed();
     callback slider-dismissed();
@@ -865,6 +875,21 @@ export component App inherits Window {
             TextBtn { text: "Confirm"; clicked => { root.choice-confirmed(); } }
         }
     }
+    // AlertDialog with icon, centred title and text (Seal's "Enable experimental feature?")
+    Dialog {
+        open: root.confirm-open;
+        title: root.confirm-title;
+        icon: root.confirm-icon;
+        has-icon: true;
+        dismissed => { root.confirm-no(); }
+        Text { text: root.confirm-body; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            TextBtn { text: "Cancel"; clicked => { root.confirm-no(); } }
+            TextBtn { text: "Confirm"; clicked => { root.confirm-yes(); } }
+        }
+    }
     // PlaylistSelectionDialog.kt
     Dialog {
         open: root.range-open;
@@ -1016,7 +1041,12 @@ export component App inherits Window {
         if root.text-label != "": Text { text: root.text-label; color: Theme.accent; font-size: 12px; }
         if root.text-hint != "": Text { text: root.text-hint; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
         if root.text-error != "": Text { text: root.text-error; color: Theme.danger; font-size: 12px; }
-        tf := Field { text <=> root.text-value; multiline: root.text-multiline; min-height: root.text-multiline ? 160px : 46px; accepted => { root.text-accepted(root.text-value); } }
+        if root.text-extras: HorizontalLayout {
+            spacing: 8px;
+            Btn { text: "Reset"; has-icon: true; icon: @image-url("icons/m/outlined_sync.svg"); clicked => { root.text-reset(); } }
+            Btn { text: "Docs"; has-icon: true; icon: @image-url("icons/m/outlined_open_in_new.svg"); clicked => { root.text-docs(); } }
+        }
+        tf := Field { text <=> root.text-value; mono: root.text-mono; multiline: root.text-multiline; min-height: root.text-multiline ? 160px : 46px; accepted => { root.text-accepted(root.text-value); } }
         HorizontalLayout {
             spacing: 10px;
             alignment: end;

@@ -88,6 +88,7 @@ enum Pending {
     Pref(String, String),
     Sheet(String),
     Choice(String, &'static [&'static str]),
+    Confirm(String),
     Text(String),
     Archive,
 }
@@ -309,6 +310,49 @@ fn general_rows(sh: &Shared, st: &Settings) -> Vec<PrefItem> {
     v
 }
 
+/// SubtitlePreference.kt, row by row.
+fn subtitle_rows(st: &Settings) -> Vec<PrefItem> {
+    let audio = st.on("extract_audio");
+    let auto = st.on("auto_subtitle");
+    let embed = st.on("embed_subtitle");
+    let mut v = Vec::new();
+    v.push(row("subtitle", 13, "Download subtitles", "", st.on("subtitle"), "", true));
+    v.push(row("sub_lang", 5, "Subtitle languages", &st.get("sub_lang"), false, "outlined_language", true));
+    v.push(row("convert_subtitle", 5, "Convert subtitles", &st.get("convert_subtitle"), false, "outlined_sync", true));
+    v.push(row("auto_subtitle", 1, "Automatic captions", "Download auto-generated captions", auto, "outlined_closed_caption", true));
+    v.push(row("translated_subs", 1, "Auto-translated subtitles", "", st.on("translated_subs"), "outlined_translate", auto));
+    v.push(pref("divider", 14, "", "", false, ""));
+    v.push(row("embed_subtitle", 1, "Embed subtitles", "Embed soft-subs into videos if available", embed, "outlined_subtitles", !audio));
+    v.push(row("keep_subtitle", 1, "Keep subtitle files", "", st.on("keep_subtitle"), "outlined_save", !audio && embed));
+    let mut hint = String::new();
+    if st.on("sponsorblock") {
+        hint.push_str("Subtitles may be mistimed when removing SponsorBlock segments.");
+    }
+    if !hint.is_empty() {
+        hint.push_str("\n\n");
+    }
+    if embed {
+        hint.push_str(EMBED_MKV_MSG);
+    }
+    if !hint.trim().is_empty() {
+        v.push(info(hint.trim()));
+    }
+    v
+}
+
+const EMBED_MKV_MSG: &str = "To embed soft subtitles, videos will be remuxed into mkv container. You can use VLC Media Player or other compatible apps to watch videos with soft subtitles.";
+const TRANSLATED_MSG: &str = "Auto-translated subtitles for all languages will be available in downloads. These subtitles may be inaccurate and difficult to understand.";
+
+fn ask_confirm(ui: &App, sh: &Sh, key: &str, icon: &str, body: &str) {
+    *sh.pending.lock().unwrap() = Pending::Confirm(key.to_string());
+    ui.set_confirm_title("Enable experimental feature?".into());
+    ui.set_confirm_body(body.into());
+    if let Some(img) = load_icon(icon) {
+        ui.set_confirm_icon(img);
+    }
+    ui.set_confirm_open(true);
+}
+
 /// DownloadDirectoryPreferences.kt (the SD card row needs Android's document picker and is not ported).
 fn directory_rows(st: &Settings) -> Vec<PrefItem> {
     let custom = st.use_custom_command;
@@ -372,6 +416,7 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
         "directory" => return directory_rows(&st),
         "network" => return network_rows(&st),
         "look" => return look_rows(&st),
+        "subtitle" => return subtitle_rows(&st),
         _ => {}
     }
     if page == "settings" {
@@ -606,6 +651,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     wire_prefs(&ui, &sh);
     wire_templates(&ui, &sh);
     wire_playlist(&ui, &sh);
+    wire_confirm(&ui, &sh);
     wire_updates(&ui, &sh);
 
     // Seal's MainActivity: a link shared to the app (or opened with asena://) opens the download sheet.
@@ -1300,6 +1346,18 @@ fn wire_prefs(ui: &App, sh: &Sh) {
         }
         let Some(d) = settings::def(&page, &key) else { return };
         match d.kind {
+            Kind::Switch if page == "subtitle" && (key == "translated_subs" || key == "embed_subtitle") => {
+                let on = s.settings.lock().unwrap().on(&key);
+                if on {
+                    s.settings.lock().unwrap().set(&key, "0");
+                    s.save();
+                    refresh_prefs(&ui, &s);
+                } else if key == "translated_subs" {
+                    ask_confirm(&ui, &s, &key, "outlined_translate", TRANSLATED_MSG);
+                } else {
+                    ask_confirm(&ui, &s, &key, "outlined_subtitles", EMBED_MKV_MSG);
+                }
+            }
             Kind::Switch => {
                 let v = s.settings.lock().unwrap().toggle(&key);
                 s.save();
@@ -1418,7 +1476,7 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                     refresh_prefs(&ui, &s);
                 }
             }
-            Pending::Text(_) | Pending::Archive | Pending::None => {}
+            Pending::Text(_) | Pending::Archive | Pending::Confirm(_) | Pending::None => {}
         }
     });
     let weak = ui.as_weak();
@@ -1485,6 +1543,7 @@ fn text_dialog(ui: &App, sh: &Sh, key: &str, title: &str) {
         "proxy_url" => ("proxy", "Use proxy for internet connections", "Proxy", ""),
         "sponsorblock_categories" => ("sponsorblock", "", "", ""),
         "sorting_fields" => ("format_sorting", "", "", ""),
+        "sub_lang" => ("sub_lang", "Language of the subtitles to download in Auto format selection, separated by commas.", "Subtitle languages", ""),
         _ => ("", "", "", ""),
     };
     match pref_icon("", icon_key).and_then(load_icon) {
@@ -1497,6 +1556,8 @@ fn text_dialog(ui: &App, sh: &Sh, key: &str, title: &str) {
     ui.set_text_body(body.into());
     ui.set_text_label(label.into());
     ui.set_text_suffix(suffix.into());
+    ui.set_text_mono(key == "sub_lang");
+    ui.set_text_extras(key == "sub_lang");
     ui.set_text_error("".into());
     ui.set_text_hint(if body.is_empty() { text_hint(key) } else { "" }.into());
     ui.set_text_value(sh.settings.lock().unwrap().get(key).into());
@@ -1538,6 +1599,32 @@ fn slider_count(step: i32) -> u32 {
 
 fn slider_text(step: i32) -> String {
     format!("{} thread(s) would be used to download DASH/HLS native video concurrently.", slider_count(step))
+}
+
+fn wire_confirm(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_confirm_yes(move || {
+        let ui = weak.unwrap();
+        ui.set_confirm_open(false);
+        if let Pending::Confirm(key) = std::mem::replace(&mut *s.pending.lock().unwrap(), Pending::None) {
+            s.settings.lock().unwrap().set(&key, "1");
+            s.save();
+            refresh_prefs(&ui, &s);
+        }
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_confirm_no(move || {
+        *s.pending.lock().unwrap() = Pending::None;
+        weak.unwrap().set_confirm_open(false);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_text_reset(move || {
+        let ui = weak.unwrap();
+        if let Pending::Text(key) = s.pending.lock().unwrap().clone() {
+            ui.set_text_value(settings::default_of(&key).into());
+        }
+    });
+    ui.on_text_docs(|| platform::open_url("https://github.com/yt-dlp/yt-dlp#sorting-formats"));
 }
 
 fn text_hint(key: &str) -> &'static str {

@@ -499,7 +499,7 @@ fn add(a: &mut Vec<String>, v: &[&str]) {
 }
 
 fn convert_subs(a: &mut Vec<String>, p: &Prefs) {
-    if let Some(f) = ["", "ass", "srt", "vtt", "lrc"].get(p.convert_subtitle).filter(|f| !f.is_empty()) {
+    if let Some(f) = ["", "ass", "lrc", "srt", "vtt"].get(p.convert_subtitle).filter(|f| !f.is_empty()) {
         add(a, &["--convert-subs", f]);
     }
 }
