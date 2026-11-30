@@ -75,7 +75,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [x] `ui/page/settings/command/TemplateEditPage.kt` (222 lines)
 - [x] `ui/page/settings/command/TemplateListPage.kt` (421 lines)
 - [x] `ui/page/settings/directory/DirectoryPreferenceDialog.kt` (101 lines)
-- [~] `ui/page/settings/directory/DownloadDirectoryPreferences.kt` (615 lines) — SD card and output template dialog missing
+- [~] `ui/page/settings/directory/DownloadDirectoryPreferences.kt` (615 lines) — OutputTemplateDialog & DirectoryPreferenceDialog done (SD card SAF picker missing)
 - [x] `ui/page/settings/format/DownloadFormatPreferences.kt` (422 lines)
 - [~] `ui/page/settings/format/FormatSettingDialogs.kt` (982 lines)
 - [x] `ui/page/settings/format/SubtitlePreference.kt` (253 lines)

@@ -706,6 +706,14 @@ export component App inherits Window {
     in-out property <int> hist-import-dest: 1;
     in-out property <bool> notif-perm-open: false;
     in-out property <bool> metered-open: false;
+    in-out property <bool> out-tpl-open: false;
+    in-out property <int> out-tpl-sel: 2;
+    in-out property <string> out-tpl-custom;
+    in property <bool> out-tpl-err: false;
+    callback out-tpl-edited();
+    callback out-tpl-docs();
+    callback out-tpl-save();
+    changed out-tpl-custom => { root.out-tpl-edited(); }
     callback hist-export-go();
     callback hist-import-go();
     callback notif-perm-allow();
@@ -1665,6 +1673,14 @@ export component App inherits Window {
                         text: "Downloading update " + root.update-version + " · " + round(root.update-progress * 100) + "%";
                         color: Theme.accent;
                         font-size: 13px;
+                    }
+                    if root.tasks.length == 0: VerticalLayout {
+                        padding-top: 64px;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 6px;
+                        Text { text: "You'll find your downloads here"; color: Theme.text; font-size: 16px; font-weight: 500; horizontal-alignment: center; wrap: word-wrap; }
+                        Text { text: "Tap on the download button or share a video link to this app to start a download"; color: Theme.muted; font-size: 14px; horizontal-alignment: center; wrap: word-wrap; }
                     }
                     if root.tasks.length > 0: HorizontalLayout {
                         spacing: 14px;
@@ -2674,7 +2690,10 @@ export component App inherits Window {
                             Rectangle { width: 48px; Radio { x: 12px; y: (parent.height - self.height) / 2; on: i == root.choice-index; } }
                             Text { text: o.title; color: Theme.text; font-size: 16px; font-weight: 500; vertical-alignment: center; }
                         }
-                        Text { x: 48px; text: o.desc; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        HorizontalLayout {
+                            padding-left: 48px;
+                            Text { text: o.desc; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        }
                     }
                 }
                 ct := TouchArea { clicked => { root.choice-index = i; if (root.choice-instant) { root.choice-confirmed(); } } }
@@ -3535,6 +3554,65 @@ export component App inherits Window {
         HorizontalLayout {
             alignment: end;
             TextBtn { text: "Done"; clicked => { root.shortcuts-dlg-open = false; } }
+        }
+    }
+
+    // OutputTemplateDialog (DownloadDirectoryPreferences.kt)
+    Dialog {
+        open: root.out-tpl-open;
+        title: "Output template";
+        icon: @image-url("icons/m/outlined_folder_special.svg");
+        has-icon: true;
+        dismissed => { root.out-tpl-open = false; }
+        Text { text: "Specify the template for output file names"; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        Rectangle {
+            height: 44px;
+            background: ot1.pressed ? Theme.surface-hi : transparent;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout { alignment: center; Radio { on: root.out-tpl-sel == 1; } }
+                Text { text: "%(title).200B.%(ext)s"; color: Theme.text; font-size: 13px; font-family: "monospace"; vertical-alignment: center; overflow: elide; }
+            }
+            ot1 := TouchArea { clicked => { root.out-tpl-sel = 1; } }
+        }
+        Rectangle {
+            height: 44px;
+            background: ot2.pressed ? Theme.surface-hi : transparent;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout { alignment: center; Radio { on: root.out-tpl-sel == 2; } }
+                Text { text: "%(title).200B [%(id)s].%(ext)s"; color: Theme.text; font-size: 13px; font-family: "monospace"; vertical-alignment: center; overflow: elide; }
+            }
+            ot2 := TouchArea { clicked => { root.out-tpl-sel = 2; } }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    Radio { on: root.out-tpl-sel == 3; }
+                    TouchArea { clicked => { root.out-tpl-sel = 3; } }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                Field { text <=> root.out-tpl-custom; placeholder: "Custom"; mono: true; }
+                Text { text: "Required: %(title).200B, .%(ext)s"; color: root.out-tpl-sel == 3 && root.out-tpl-err ? Theme.danger : Theme.muted; font-size: 11px; font-family: "monospace"; wrap: word-wrap; }
+            }
+        }
+        TouchArea {
+            height: 32px;
+            clicked => { root.out-tpl-docs(); }
+            Text { text: "Yt-dlp usage references"; color: Theme.accent; font-size: 13px; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            TextBtn { text: "Cancel"; clicked => { root.out-tpl-open = false; } }
+            TextBtn { text: "Confirm"; enabled: root.out-tpl-sel != 3 || !root.out-tpl-err; clicked => { root.out-tpl-save(); } }
         }
     }
 

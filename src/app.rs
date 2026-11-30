@@ -3078,6 +3078,34 @@ fn wire_history(ui: &App, sh: &Sh) {
         refresh_prefs(&weak.unwrap(), &s);
     });
     ui.on_metered_allow_once(|| {});
+    let weak = ui.as_weak();
+    ui.on_out_tpl_edited(move || {
+        let ui = weak.unwrap();
+        let v = ui.get_out_tpl_custom().to_string();
+        let bad = !v.contains("%(title).200B") || !v.ends_with(".%(ext)s");
+        ui.set_out_tpl_err(bad);
+    });
+    ui.on_out_tpl_docs(|| platform::open_url("https://github.com/yt-dlp/yt-dlp#output-template"));
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_out_tpl_save(move || {
+        let ui = weak.unwrap();
+        let val = match ui.get_out_tpl_sel() {
+            1 => "%(title).200B.%(ext)s".to_string(),
+            2 => engine::OUTPUT_TEMPLATE_ID.to_string(),
+            _ => {
+                let v = ui.get_out_tpl_custom().trim().to_string();
+                if !v.contains("%(title).200B") || !v.ends_with(".%(ext)s") {
+                    ui.set_out_tpl_err(true);
+                    return;
+                }
+                v
+            }
+        };
+        s.settings.lock().unwrap().set("output_template", val);
+        s.save();
+        ui.set_out_tpl_open(false);
+        refresh_prefs(&ui, &s);
+    });
 }
 
 fn build_action_info(sh: &Shared, id: i32, duration: &str) -> Vec<ActionInfoRow> {
@@ -3245,6 +3273,23 @@ fn wire_prefs(ui: &App, sh: &Sh) {
             return;
         }
         match (page.as_str(), key.as_str()) {
+            ("directory", "output_template") => {
+                let cur = s.settings.lock().unwrap().get("output_template");
+                let sel = if cur == "%(title).200B.%(ext)s" {
+                    1
+                } else if cur == engine::OUTPUT_TEMPLATE_ID || cur.trim().is_empty() {
+                    2
+                } else {
+                    3
+                };
+                ui.set_out_tpl_sel(sel);
+                let custom = if sel == 3 { cur } else { engine::OUTPUT_TEMPLATE_ID.into() };
+                let bad = !custom.contains("%(title).200B") || !custom.ends_with(".%(ext)s");
+                ui.set_out_tpl_custom(custom.into());
+                ui.set_out_tpl_err(bad);
+                ui.set_out_tpl_open(true);
+                return;
+            }
             ("directory", "subdirectory") => {
                 let st = s.settings.lock().unwrap();
                 ui.set_subdir_website(st.on("sub-directory"));
