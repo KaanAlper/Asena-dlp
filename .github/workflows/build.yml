@@ -95,6 +95,9 @@ jobs:
           # Pin them: the "newest platform" guess trips over the runner's -ext directories.
           export ANDROID_PLATFORM=android-34
           export ANDROID_BUILD_TOOLS_VERSION=34.0.0
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          export ANDROID_D8_JAR="$ANDROID_HOME/build-tools/34.0.0/lib/d8.jar"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
           ls "$ANDROID_HOME/platforms/android-34/android.jar" "$ANDROID_HOME/build-tools/34.0.0/lib/d8.jar"
           echo "NDK: $ANDROID_NDK_HOME"
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o android/app/src/main/jniLibs build --release
