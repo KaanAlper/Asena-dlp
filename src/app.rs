@@ -526,6 +526,52 @@ fn network_rows(st: &Settings) -> Vec<PrefItem> {
     v
 }
 
+const CLIP_VIDEO_MSG: &str = "Downloads using this feature will be delegated to FFmpeg to download selected sections of the video, this feature is still experimental and the cutting will not be completely accurate, not all formats support this feature and you may experience slower download speeds.";
+const MERGE_AUDIO_MSG: &str = "Allow multiple audio streams to be merged into a single file";
+
+/// DownloadFormatPreferences.kt row by row.
+fn format_rows(st: &Settings) -> Vec<PrefItem> {
+    let custom = st.use_custom_command;
+    let audio = st.on("extract_audio");
+    let embed_meta = st.on("embed_metadata");
+    let dl_sub = st.on("subtitle");
+    let embed_sub = st.on("embed_subtitle");
+    let fmt_sort = st.on("format_sorting");
+    let fmt_sel = st.on("format_selection");
+    let remux = st.on("merge_to_mkv");
+    let mut v = Vec::new();
+    if custom {
+        v.push(row("hint", 6, "", "Some options are unavailable when using custom command", false, "outlined_info", true));
+    }
+    v.push(pref("h_audio", 0, "Audio", "", false, ""));
+    v.push(row("extract_audio", 1, "Save as audio", "Download and save audio, instead of video", audio, "outlined_music_note", !custom));
+    v.push(row("audio_convert", 8, "Convert audio format", &st.get("audio_convert_format"), st.on("audio_convert"), "outlined_sync", audio && !custom));
+    v.push(row("embed_metadata", 1, "Embed metadata", "Embed metadata and video thumbnail into the audio file", embed_meta, "outlined_art_track", audio && !custom));
+    v.push(row("crop_artwork", 1, "Crop artwork", "Crop embedded image into square", st.on("crop_artwork"), "outlined_crop", embed_meta && audio && !custom));
+    v.push(pref("h_video", 0, "Video", "", false, ""));
+    v.push(row("video_format", 3, "Preferred video format", &st.get("video_format"), false, "outlined_video_file", !audio && !custom && !fmt_sort));
+    v.push(row("video_quality", 3, "Video quality", &st.get("video_quality"), false, "outlined_high_quality", !audio && !custom && !fmt_sort));
+    v.push(row(
+        "merge_to_mkv",
+        1,
+        "Remux video container",
+        "Remux videos into MKV container for better compatibility",
+        (dl_sub && embed_sub) || remux,
+        "outlined_movie",
+        !(dl_sub && embed_sub) && !custom && !audio,
+    ));
+    if dl_sub && embed_sub {
+        v.push(row("mkv_note", 6, "", EMBED_MKV_MSG, false, "outlined_info", true));
+    }
+    v.push(pref("h_advanced", 0, "Advanced", "", false, ""));
+    v.push(row("subtitle_page", 4, "Subtitle", "Languages, embed subtitles, auto captions", false, "outlined_subtitles", !custom));
+    v.push(row("format_sorting", 8, "Format sorting", "Sorting formats with the -S option of yt-dlp", fmt_sort, "outlined_sort", !custom));
+    v.push(row("format_selection", 1, "Format selection", "Select the format to download before starting the download", fmt_sel, "outlined_video_settings", !custom));
+    v.push(row("clip_video", 1, "Clip video", "Make video clips in the format selection page", st.on("clip_video"), "outlined_content_cut", !custom && fmt_sel));
+    v.push(row("multi_audio_stream", 1, "Merge multiple audio stream", MERGE_AUDIO_MSG, st.on("multi_audio_stream"), "outlined_spatial_audio_off", !custom && fmt_sel));
+    v
+}
+
 fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
     let st = sh.settings.lock().unwrap();
     if page == "dark" {
@@ -541,6 +587,7 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
     match page {
         "general" => return general_rows(sh, &st),
         "directory" => return directory_rows(&st),
+        "format" => return format_rows(&st),
         "network" => return network_rows(&st),
         "look" => return look_rows(&st),
         "subtitle" => return subtitle_rows(&st),
@@ -3010,6 +3057,18 @@ fn wire_prefs(ui: &App, sh: &Sh) {
         }
         let Some(d) = settings::def(&page, &key) else { return };
         match d.kind {
+            Kind::Switch if page == "format" && (key == "clip_video" || key == "multi_audio_stream") => {
+                let on = s.settings.lock().unwrap().on(&key);
+                if on {
+                    s.settings.lock().unwrap().set(&key, "0");
+                    s.save();
+                    refresh_prefs(&ui, &s);
+                } else if key == "clip_video" {
+                    ask_confirm(&ui, &s, &key, "outlined_content_cut", CLIP_VIDEO_MSG);
+                } else {
+                    ask_confirm(&ui, &s, &key, "outlined_spatial_audio_off", MERGE_AUDIO_MSG);
+                }
+            }
             Kind::Switch if page == "subtitle" && (key == "translated_subs" || key == "embed_subtitle") => {
                 let on = s.settings.lock().unwrap().on(&key);
                 if on {

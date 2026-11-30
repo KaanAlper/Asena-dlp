@@ -91,12 +91,12 @@ pub const DEFS: &[Def] = &[
     d("format", "h_video", "Video", "", Kind::Header, ""),
     d("format", "video_format", "Preferred video format", "", Kind::Choice(VIDEO_FORMATS), "Quality"),
     d("format", "video_quality", "Video quality", "", Kind::Choice(VIDEO_QUALITY), "Best quality"),
-    d("format", "embed_thumbnail", "Embed thumbnail", "Embed thumbnails into videos", Kind::Switch, "0"),
     d("format", "merge_to_mkv", "Remux video container", "Remux videos into MKV container for better compatibility", Kind::Switch, "0"),
     d("format", "h_advanced", "Advanced", "", Kind::Header, ""),
     d("format", "subtitle_page", "Subtitle", "Languages, embed subtitles, auto captions", Kind::Nav, ""),
     d("format", "format_sorting", "Format sorting", "Sorting formats with the -S option of yt-dlp", Kind::SwitchDialog, "0"),
     d("format", "format_selection", "Format selection", "Select the format to download before starting the download", Kind::Switch, "1"),
+    d("format", "clip_video", "Clip video", "Make video clips in the format selection page", Kind::Switch, "0"),
     d("format", "multi_audio_stream", "Merge multiple audio stream", "Allow multiple audio streams to be merged into a single file", Kind::Switch, "0"),
     // ---- Subtitle (SubtitlePreference.kt) ----
     d("subtitle", "h_subtitle", "Subtitle", "", Kind::Header, ""),
@@ -151,6 +151,7 @@ pub const DEFS: &[Def] = &[
     d("hidden", "use_cookies", "", "", Kind::Text, "0"),
     d("hidden", "user_agent", "", "", Kind::Text, "0"),
     d("hidden", "user_agent_string", "", "", Kind::Text, ""),
+    d("hidden", "embed_thumbnail", "", "", Kind::Text, "0"),
     // ---- Troubleshooting (TroubleshootingPage.kt) ----
     d("trouble", "t_note", "", "Encountered an error? Before reporting a new issue, please search the issue tracker. Many problems are fixed by updating yt-dlp.", Kind::Note, ""),
     d("trouble", "h_update", "Update", "", Kind::Header, ""),
