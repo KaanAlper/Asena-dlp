@@ -3585,6 +3585,31 @@ fn wire_templates(ui: &App, sh: &Sh) {
     });
 
     let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_tpl_export(move || {
+        let ui = weak.unwrap();
+        let (json, count) = {
+            let st = s.settings.lock().unwrap();
+            (st.export_templates_json(), st.templates.len())
+        };
+        platform::copy_text(&json);
+        toast(&ui, &format!("Exported {count} template(s)"));
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_tpl_import(move || {
+        let ui = weak.unwrap();
+        let Some(raw) = platform::paste_text() else {
+            return toast(&ui, "Imported 0 template(s)");
+        };
+        let n = s.settings.lock().unwrap().import_templates_json(&raw);
+        if n > 0 {
+            s.save();
+            refresh_templates(&ui, &s);
+        }
+        toast(&ui, &format!("Imported {n} template(s)"));
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_select_template(move |id| {
         let ui = weak.unwrap();
         s.settings.lock().unwrap().selected_template = id as u32;

@@ -326,6 +326,42 @@ impl Settings {
         let _ = std::fs::write(&path, self.cookies_file_content());
         path
     }
+
+    /// Seal `BackupUtil.exportTemplatesToJson`: compatible `{"templates":[...]}` JSON.
+    pub fn export_templates_json(&self) -> String {
+        #[derive(Serialize)]
+        struct Backup<'a> {
+            templates: &'a [Template],
+        }
+        serde_json::to_string_pretty(&Backup { templates: &self.templates }).unwrap_or_default()
+    }
+
+    /// Seal `DatabaseUtil.importTemplatesFromJson`: imports templates from Seal backup JSON, skipping duplicates.
+    pub fn import_templates_json(&mut self, raw: &str) -> usize {
+        #[derive(Deserialize)]
+        struct Backup {
+            #[serde(default)]
+            templates: Vec<Template>,
+        }
+        let incoming = serde_json::from_str::<Backup>(raw)
+            .map(|b| b.templates)
+            .or_else(|_| serde_json::from_str::<Vec<Template>>(raw))
+            .unwrap_or_default();
+        let mut added = 0usize;
+        for t in incoming {
+            if t.name.trim().is_empty() && t.template.trim().is_empty() {
+                continue;
+            }
+            if self.templates.iter().any(|e| e.name == t.name && e.template == t.template) {
+                continue;
+            }
+            let id = self.next_template_id.max(self.templates.iter().map(|e| e.id).max().unwrap_or(0) + 1);
+            self.next_template_id = id + 1;
+            self.templates.push(Template { id, name: t.name, template: t.template });
+            added += 1;
+        }
+        added
+    }
 }
 
 /// Is `flag` one of the template's lines?
@@ -409,5 +445,19 @@ mod tests {
         assert!(txt.contains(".youtube.com\tTRUE\t/\tTRUE\t1900000000\tSID\tabc\n"));
         assert!(txt.contains("example.com\tFALSE\t/\tFALSE\t0\ttoken\txyz\n"));
         assert!(!txt.contains("not-a-cookie-line"));
+    }
+
+    #[test]
+    fn templates_export_and_import_round_trip() {
+        let mut s = Settings::default();
+        s.templates = vec![Template { id: 1, name: "Audio".into(), template: "-x".into() }];
+        s.next_template_id = 2;
+        let json = s.export_templates_json();
+        assert!(json.contains("\"templates\""));
+        assert_eq!(s.import_templates_json(&json), 0); // duplicates skipped
+        let mut s2 = Settings::default();
+        assert_eq!(s2.import_templates_json(&json), 1);
+        assert_eq!(s2.templates.len(), 1);
+        assert_eq!(s2.templates[0].name, "Audio");
     }
 }

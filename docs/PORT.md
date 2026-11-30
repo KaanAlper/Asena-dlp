@@ -4,7 +4,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 
 - [ ] `database/AppDatabase.kt` (30 lines)
 - [ ] `database/backup/Backup.kt` (13 lines)
-- [ ] `database/backup/BackupUtil.kt` (65 lines)
+- [~] `database/backup/BackupUtil.kt` (65 lines) — history & templates JSON export/import done
 - [ ] `database/objects/CommandTemplate.kt` (13 lines)
 - [x] `database/objects/CookieProfile.kt` (13 lines)
 - [ ] `database/objects/DownloadedVideoInfo.kt` (31 lines)
@@ -72,8 +72,8 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/settings/appearance/LanguagesPage.kt` (275 lines)
 - [ ] `ui/page/settings/BasePreferencePage.kt` (58 lines)
 - [ ] `ui/page/settings/command/CommandTemplateDialog.kt` (225 lines)
-- [ ] `ui/page/settings/command/TemplateEditPage.kt` (222 lines)
-- [ ] `ui/page/settings/command/TemplateListPage.kt` (421 lines)
+- [~] `ui/page/settings/command/TemplateEditPage.kt` (222 lines) — name, monospace template, docs link, categorized shortcut toggles with info dialogs done (custom user shortcuts editor not)
+- [~] `ui/page/settings/command/TemplateListPage.kt` (421 lines) — Use custom command switch container, template list, HelpDialog, Export/Import clipboard JSON, New template done (multi-select batch bar not)
 - [ ] `ui/page/settings/directory/DirectoryPreferenceDialog.kt` (101 lines)
 - [~] `ui/page/settings/directory/DownloadDirectoryPreferences.kt` (615 lines) — SD card and output template dialog missing
 - [x] `ui/page/settings/format/DownloadFormatPreferences.kt` (422 lines)

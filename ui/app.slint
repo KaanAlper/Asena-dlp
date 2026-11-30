@@ -678,6 +678,10 @@ export component App inherits Window {
     in-out property <string> tpl-text;
     in property <[ShortcutItem]> shortcuts;
     in property <bool> use-custom: false;
+    in-out property <bool> tpl-menu-open: false;
+    in-out property <bool> tpl-help-open: false;
+    callback tpl-export();
+    callback tpl-import();
 
     // ----- cookies (CookieProfilesPage.kt) -----
     in property <bool> has-cookie-profiles: false;
@@ -1659,48 +1663,132 @@ export component App inherits Window {
         }
     }
 
-    // =================== command templates ===================
-    if root.page == 2: VerticalLayout {
-        LargeBar { title: "Command template"; back-clicked => { root.go-back(); } }
-        Flickable {
-            VerticalLayout {
-                padding-bottom: 24px;
-                alignment: start;
-                PrefRow {
-                    item: { key: "use", kind: 1, title: "Use custom command", desc: "Run yt-dlp command with custom template", on: root.use-custom, value: "" };
-                    clicked => { root.toggle-custom(); }
-                }
-                for t in root.templates: Rectangle {
-                    height: 76px;
-                    background: ta.pressed ? Theme.surface-hi : transparent;
-                    HorizontalLayout {
-                        padding-left: 20px;
-                        padding-right: 8px;
-                        spacing: 14px;
+    // =================== command templates (TemplateListPage.kt) ===================
+    if root.page == 2: Rectangle {
+        VerticalLayout {
+            HorizontalLayout {
+                height: 64px;
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 4px;
+                IconButton { source: @image-url("icons/m/outlined_arrow_back.svg"); clicked => { root.tpl-menu-open = false; root.go-back(); } }
+                Text { horizontal-stretch: 1; text: "Custom command"; font-size: 22px; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                IconButton { source: @image-url("icons/m/outlined_help_outline.svg"); clicked => { root.tpl-help-open = true; } }
+                IconButton { source: @image-url("icons/m/outlined_more_vert.svg"); clicked => { root.tpl-menu-open = !root.tpl-menu-open; } }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: tpl-list-box.preferred-height;
+                tpl-list-box := VerticalLayout {
+                    width: parent.width;
+                    padding-bottom: 24px;
+                    alignment: start;
+                    // PreferenceSwitchWithContainer: Use custom command
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 8px;
+                        padding-bottom: 12px;
                         Rectangle {
-                            width: 22px;
-                            height: 22px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 11px;
-                            border-width: 2px;
-                            border-color: t.selected ? Theme.accent : Theme.border;
-                            Rectangle { width: 10px; height: 10px; border-radius: 5px; background: t.selected ? Theme.accent : transparent; }
+                            height: 68px;
+                            border-radius: 28px;
+                            background: root.use-custom ? Theme.accent-bg : Theme.container-high;
+                            HorizontalLayout {
+                                padding-left: 20px;
+                                padding-right: 20px;
+                                spacing: 12px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: "Use custom command";
+                                    font-size: 18px;
+                                    font-weight: 500;
+                                    color: root.use-custom ? Theme.on-accent-container : Theme.text;
+                                    vertical-alignment: center;
+                                }
+                                VerticalLayout { alignment: center; Switch { on: root.use-custom; } }
+                            }
+                            TouchArea { clicked => { root.toggle-custom(); } }
                         }
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 3px;
-                            Text { text: t.name; color: Theme.text; font-size: 16px; overflow: elide; }
-                            Text { text: t.preview; color: Theme.muted; font-size: 12px; font-family: "monospace"; overflow: elide; }
-                        }
-                        IconButton { source: @image-url("icons/m/outlined_settings.svg"); tint: Theme.muted; y: (parent.height - self.height) / 2; clicked => { root.edit-template(t.id); } }
                     }
-                    ta := TouchArea { clicked => { root.select-template(t.id); } }
+                    for t in root.templates: Rectangle {
+                        height: 76px;
+                        background: ta.pressed ? Theme.surface-hi : transparent;
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 8px;
+                            spacing: 14px;
+                            Rectangle {
+                                width: 22px;
+                                height: 22px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 11px;
+                                border-width: 2px;
+                                border-color: t.selected ? Theme.accent : Theme.border;
+                                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: t.selected ? Theme.accent : transparent; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 3px;
+                                Text { text: t.name; color: Theme.text; font-size: 16px; overflow: elide; }
+                                Text { text: t.preview; color: Theme.muted; font-size: 12px; font-family: "monospace"; overflow: elide; }
+                            }
+                            IconButton { source: @image-url("icons/m/outlined_edit.svg"); tint: Theme.muted; y: (parent.height - self.height) / 2; clicked => { root.edit-template(t.id); } }
+                        }
+                        ta := TouchArea { width: parent.width - 56px; clicked => { root.select-template(t.id); } }
+                    }
+                    // New template row
+                    Rectangle {
+                        height: 60px;
+                        background: ntr.pressed ? Theme.surface-hi : transparent;
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            spacing: 16px;
+                            Image { source: @image-url("icons/m/outlined_add.svg"); colorize: Theme.muted; width: 24px; height: 24px; y: (parent.height - self.height) / 2; }
+                            Text { text: "New template"; font-size: 16px; color: Theme.text; vertical-alignment: center; }
+                        }
+                        ntr := TouchArea { clicked => { root.new-template(); } }
+                    }
                 }
-                Rectangle { height: 12px; }
-                HorizontalLayout {
-                    padding-left: 20px;
-                    padding-right: 20px;
-                    Btn { text: "New template"; clicked => { root.new-template(); } }
+            }
+        }
+        if root.tpl-menu-open: TouchArea { clicked => { root.tpl-menu-open = false; } }
+        if root.tpl-menu-open: Rectangle {
+            x: parent.width - 236px - 12px;
+            y: 56px;
+            width: 236px;
+            height: 104px;
+            background: Theme.container-high;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                Rectangle {
+                    height: 48px;
+                    background: te-ta.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        Image { source: @image-url("icons/m/outlined_content_paste_go.svg"); colorize: Theme.muted; width: 20px; height: 20px; y: (parent.height - self.height) / 2; }
+                        Text { text: "Export to clipboard"; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+                    }
+                    te-ta := TouchArea { clicked => { root.tpl-menu-open = false; root.tpl-export(); } }
+                }
+                Rectangle {
+                    height: 48px;
+                    background: ti-ta.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        Image { source: @image-url("icons/m/outlined_assignment_return.svg"); colorize: Theme.muted; width: 20px; height: 20px; y: (parent.height - self.height) / 2; }
+                        Text { text: "Import from clipboard"; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+                    }
+                    ti-ta := TouchArea { clicked => { root.tpl-menu-open = false; root.tpl-import(); } }
                 }
             }
         }
@@ -2870,6 +2958,27 @@ export component App inherits Window {
             spacing: 8px;
             TextBtn { text: "Open link"; clicked => { root.fmt-thumb-open = false; root.fmt-thumb-open-url(); } }
             TextBtn { text: "Close"; clicked => { root.fmt-thumb-open = false; } }
+        }
+    }
+
+    // TemplateListPage HelpDialog
+    Dialog {
+        open: root.tpl-help-open;
+        title: "How does it work?";
+        icon: @image-url("icons/m/outlined_help_outline.svg");
+        has-icon: true;
+        dismissed => { root.tpl-help-open = false; }
+        Text {
+            text: "yt-dlp is a powerful command-line tool for downloading videos. Asena makes it easier to use yt-dlp by providing an intuitive GUI, presets for common commands, and other additional features.\n\nFor advanced usage of yt-dlp, Asena allows you to create, save and execute custom command templates directly, just like in a terminal.\n\nWhen using custom commands, most of the GUI options and features would be disabled.";
+            color: Theme.text;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            TextBtn { text: "Learn more"; clicked => { root.tpl-help-open = false; root.docs(); } }
+            TextBtn { text: "Got it"; clicked => { root.tpl-help-open = false; } }
         }
     }
 
