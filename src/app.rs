@@ -2373,7 +2373,7 @@ fn format_lines(c: &FormatCtx, audio_mode: bool) -> Vec<FormatLine> {
         };
         out.push(l);
     }
-    let mut section = |out: &mut Vec<FormatLine>, title: &str, role: i32, sec: i32, list: &[crate::engine::Format], limit: usize, picked: &dyn Fn(usize) -> bool| {
+    let section = |out: &mut Vec<FormatLine>, title: &str, role: i32, sec: i32, list: &[crate::engine::Format], limit: usize, picked: &dyn Fn(usize) -> bool| {
         if list.is_empty() {
             return;
         }
@@ -3071,6 +3071,13 @@ fn wire_history(ui: &App, sh: &Sh) {
         s.save();
         refresh_prefs(&weak.unwrap(), &s);
     });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_metered_allow_always(move || {
+        s.settings.lock().unwrap().set("cellular", "1");
+        s.save();
+        refresh_prefs(&weak.unwrap(), &s);
+    });
+    ui.on_metered_allow_once(|| {});
 }
 
 fn build_action_info(sh: &Shared, id: i32, duration: &str) -> Vec<ActionInfoRow> {

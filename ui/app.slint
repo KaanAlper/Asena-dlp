@@ -705,10 +705,13 @@ export component App inherits Window {
     in-out property <bool> hist-import-open: false;
     in-out property <int> hist-import-dest: 1;
     in-out property <bool> notif-perm-open: false;
+    in-out property <bool> metered-open: false;
     callback hist-export-go();
     callback hist-import-go();
     callback notif-perm-allow();
     callback notif-perm-disable();
+    callback metered-allow-always();
+    callback metered-allow-once();
     callback hist-open();
     callback hist-close();
     callback hist-click(int);
@@ -3535,17 +3538,43 @@ export component App inherits Window {
         }
     }
 
+    // MeteredNetworkDialog (MeteredNetworkDialog.kt)
     Dialog {
-        open: root.update-popup && root.update-state == 2;
-        title: "Update ready";
+        open: root.metered-open;
+        title: "Allow downloading with cellular?";
+        icon: @image-url("icons/m/outlined_signal_cellular_connected_no_internet_4_bar.svg");
+        has-icon: true;
+        dismissed => { root.metered-open = false; }
+        VerticalLayout {
+            spacing: 4px;
+            Btn { text: "Allow always"; primary: true; clicked => { root.metered-open = false; root.metered-allow-always(); } }
+            Btn { text: "Allow once"; clicked => { root.metered-open = false; root.metered-allow-once(); } }
+            Btn { text: "Don't allow"; clicked => { root.metered-open = false; } }
+        }
+    }
+
+    // UpdateDialog (UpdateDialog.kt)
+    Dialog {
+        open: root.update-popup && (root.update-state == 1 || root.update-state == 2);
+        title: "Asena " + root.update-version;
+        icon: @image-url("icons/m/outlined_new_releases.svg");
+        has-icon: true;
         dismissed => { root.update-popup = false; }
-        Text { text: "Asena " + root.update-version + " is downloaded. Install it now?"; color: Theme.text; font-size: 15px; wrap: word-wrap; }
-        Text { text: root.update-notes; color: Theme.muted; font-size: 12px; wrap: word-wrap; max-height: 90px; overflow: elide; }
+        Flickable {
+            height: min(upd-notes.preferred-height + 8px, 240px);
+            content-height: upd-notes.preferred-height + 8px;
+            upd-notes := Text { width: parent.width; text: root.update-notes; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+        }
         HorizontalLayout {
             spacing: 10px;
             alignment: end;
-            TextBtn { text: "Later"; clicked => { root.update-popup = false; } }
-            TextBtn { text: "Install"; clicked => { root.update-popup = false; root.install-update(); } }
+            Btn { text: "Cancel"; clicked => { root.update-popup = false; } }
+            Btn {
+                text: root.update-state == 1 ? (round(root.update-progress * 100) + " %") : "Update";
+                primary: true;
+                enabled: root.update-state == 2;
+                clicked => { root.update-popup = false; root.install-update(); }
+            }
         }
     }
 

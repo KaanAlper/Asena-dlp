@@ -49,7 +49,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/download/DownloadPage.kt` (805 lines)
 - [ ] `ui/page/download/DownloadSettingsDialog.kt` (622 lines)
 - [ ] `ui/page/download/HomePageViewModel.kt` (145 lines)
-- [ ] `ui/page/download/MeteredNetworkDialog.kt` (60 lines)
+- [x] `ui/page/download/MeteredNetworkDialog.kt` (60 lines)
 - [x] `ui/page/download/NotificationPermissionDialog.kt` (39 lines)
 - [x] `ui/page/download/PlaylistSelectionDialog.kt` (115 lines)
 - [x] `ui/page/downloadv2/ActionSheet.kt` (517 lines)
@@ -91,7 +91,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/settings/network/WebViewPage.kt` (148 lines)
 - [ ] `ui/page/settings/SettingsPage.kt` (245 lines)
 - [~] `ui/page/settings/troubleshooting/TroubleshootingPage.kt` (188 lines) — issue rows are not grouped in an outlined card
-- [ ] `ui/page/UpdateDialog.kt` (136 lines)
+- [x] `ui/page/UpdateDialog.kt` (136 lines)
 - [x] `ui/page/videolist/ExportImportDialog.kt` (205 lines)
 - [x] `ui/page/videolist/RemoveItemDialog.kt` (60 lines)
 - [x] `ui/page/videolist/VideoDetailDrawer.kt` (223 lines)
