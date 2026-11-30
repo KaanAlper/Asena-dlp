@@ -57,7 +57,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [~] `ui/page/downloadv2/configure/DownloadDialogViewModel.kt` (236 lines)
 - [~] `ui/page/downloadv2/configure/FormatPage.kt` (1089 lines) — suggested/audio/video cards, subtitles, rename, clip range bar + VideoClipDialog, split by chapter bar, thumbnail preview dialog, abs_hint done (clip uses dialog inputs instead of draggable range slider)
 - [~] `ui/page/downloadv2/configure/InputUrlDialog.kt` (548 lines) — InputUrlPage, Paste URL / Select from N links / Saved links chips, URLSelectionDialog (Select all + checkboxes), SavedUrlDialogImpl (radio + delete button instead of swipe-to-dismiss)
-- [~] `ui/page/downloadv2/configure/PlaylistSelectionPage.kt` (390 lines) — preset sheet after selection missing
+- [x] `ui/page/downloadv2/configure/PlaylistSelectionPage.kt` (390 lines)
 - [ ] `ui/page/downloadv2/DownloadPageV2.kt` (815 lines)
 - [ ] `ui/page/downloadv2/TopBarNestedScrollConnection.kt` (95 lines)
 - [~] `ui/page/downloadv2/VideoCardV2.kt` (666 lines) — grid/list switch missing

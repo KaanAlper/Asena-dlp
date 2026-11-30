@@ -145,6 +145,7 @@ struct Shared {
     next_id: AtomicI32,
     probe_gen: AtomicU32,
     playlist: Mutex<Option<(String, Info)>>,
+    pl_chosen: Mutex<Option<Vec<usize>>>,
     apk: Mutex<Option<PathBuf>>,
     nav: Mutex<Vec<String>>,
     pending: Mutex<Pending>,
@@ -833,6 +834,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         next_id: AtomicI32::new(1),
         probe_gen: AtomicU32::new(0),
         playlist: Mutex::new(None),
+        pl_chosen: Mutex::new(None),
         apk: Mutex::new(None),
         nav: Mutex::new(vec!["home".into()]),
         pending: Mutex::new(Pending::None),
@@ -1329,6 +1331,7 @@ fn wire_sheet(ui: &App, sh: &Sh) {
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_close_sheet(move || {
         s.probe_gen.fetch_add(1, Ordering::SeqCst);
+        *s.pl_chosen.lock().unwrap() = None;
         let ui = weak.unwrap();
         ui.set_sheet_input(false);
         ui.set_sheet_multi(false);
@@ -1470,6 +1473,20 @@ fn wire_sheet(ui: &App, sh: &Sh) {
 
 /// The three buttons of `ActionButtons`: save the config, then Start (command), Continue (fetch) or Download.
 fn sheet_go(ui: &App, s: &Sh) {
+    if let Some(chosen) = s.pl_chosen.lock().unwrap().take() {
+        let Some((url, info)) = s.playlist.lock().unwrap().take() else { return };
+        let t = ui.get_dl_type();
+        {
+            let mut st = s.settings.lock().unwrap();
+            st.set("download_type", t.to_string());
+        }
+        s.save();
+        ui.set_sheet_open(false);
+        ui.set_sheet_multi(false);
+        ui.set_page(0);
+        begin_download(ui, s, &url, Some(info), Some(chosen));
+        return;
+    }
     let urls = {
         let v = s.sheet_urls.lock().unwrap().clone();
         if v.is_empty() {
@@ -1680,9 +1697,20 @@ fn wire_playlist(ui: &App, sh: &Sh) {
         let ui = weak.unwrap();
         let m = ui.get_pl_entries();
         let chosen: Vec<usize> = (0..m.row_count()).filter_map(|i| m.row_data(i)).filter(|e| e.selected).map(|e| e.index as usize).collect();
-        let Some((url, info)) = s.playlist.lock().unwrap().take() else { return };
-        ui.set_page(0);
-        begin_download(&ui, &s, &url, Some(info), Some(chosen));
+        if chosen.is_empty() {
+            return;
+        }
+        *s.pl_chosen.lock().unwrap() = Some(chosen);
+        // Seal PlaylistSelectionPage.kt: opens ConfigurePagePlaylistVariant (Video/Audio Preset)
+        ui.set_sheet_input(false);
+        ui.set_sheet_multi(true);
+        ui.set_use_fmt(false);
+        set_sheet_type(&ui, 1);
+        ui.set_extra_open(false);
+        ui.set_sheet_loading(false);
+        ui.set_sheet_error("".into());
+        refresh_sheet(&ui, &s);
+        ui.set_sheet_open(true);
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_pl_range(move || {
