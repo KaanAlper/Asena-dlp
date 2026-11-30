@@ -282,6 +282,25 @@ fn about_rows(st: &Settings) -> Vec<PrefItem> {
     ]
 }
 
+/// TroubleshootingPage.kt (Seal's known-issue link points at Seal's tracker; Asena's own is used instead).
+fn trouble_rows(sh: &Shared, st: &Settings) -> Vec<PrefItem> {
+    let ytdlp = {
+        let s = sh.ytdlp_status.lock().unwrap().clone();
+        if s.is_empty() { sh.ytdlp_version.lock().unwrap().clone() } else { s }
+    };
+    vec![
+        info("Encountered an error? Before reporting a new issue, please search our issue tracker. Many common problems have already been addressed and documented there."),
+        row("issue_asena", 5, "Asena Issue Tracker", "", false, "outlined_open_in_new", true),
+        row("issue_ytdlp", 5, "yt-dlp Issue Tracker", "", false, "outlined_open_in_new", true),
+        pref("h_update", 0, "Update", "", false, ""),
+        row("ytdlp_update", 12, "Update yt-dlp", &ytdlp, false, "outlined_update", true),
+        pref("h_network", 0, "Network", "", false, ""),
+        row("cookies_file", 5, "Cookies", "Use Netscape formatted cookies for downloads", false, "outlined_cookie", true),
+        pref("h_directory", 0, "Download directory", "", false, ""),
+        row("restrict_filenames", 1, "Restrict filenames", "Limit filenames to specific characters to ensure compatibility", st.on("restrict_filenames"), "outlined_spellcheck", true),
+    ]
+}
+
 /// UpdatePage.kt
 fn update_rows(st: &Settings) -> Vec<PrefItem> {
     let ch = st.get("update_channel");
@@ -489,6 +508,7 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
         "subtitle" => return subtitle_rows(&st),
         "interaction" => return interaction_rows(&st),
         "about" => return about_rows(&st),
+        "trouble" => return trouble_rows(sh, &st),
         "update" => return update_rows(&st),
         "credits" => return credits_rows(),
         _ => {}
@@ -1390,6 +1410,8 @@ fn wire_prefs(ui: &App, sh: &Sh) {
             return;
         }
         match (page.as_str(), key.as_str()) {
+            ("trouble", "issue_asena") => return platform::open_url(&format!("{REPO_URL}/issues")),
+            ("trouble", "issue_ytdlp") => return platform::open_url("https://github.com/yt-dlp/yt-dlp/issues/3766"),
             ("about", "readme") => return platform::open_url(REPO_URL),
             ("about", "release") => return platform::open_url(&format!("{REPO_URL}/releases")),
             ("about", "credits") => return push_page(&ui, &s, "credits"),

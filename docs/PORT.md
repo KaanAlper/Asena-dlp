@@ -1,6 +1,6 @@
 # Seal -> Asena port checklist
 
-Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported from the source, `[ ]` = not yet.
+Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported from the source, `[~]` = ported in part (the note says what is missing), `[ ]` = not yet.
 
 - [ ] `database/AppDatabase.kt` (30 lines)
 - [ ] `database/backup/Backup.kt` (13 lines)
@@ -26,14 +26,14 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/component/Buttons.kt` (207 lines)
 - [ ] `ui/component/Chips.kt` (237 lines)
 - [ ] `ui/component/CommonComponents.kt` (22 lines)
-- [ ] `ui/component/DialogItems.kt` (216 lines)
-- [ ] `ui/component/Dialogs.kt` (331 lines)
+- [~] `ui/component/DialogItems.kt` (216 lines) — radio items done, checkbox/switch items not
+- [~] `ui/component/Dialogs.kt` (331 lines) — SealDialog done
 - [ ] `ui/component/DownloadQueueItem.kt` (354 lines)
 - [ ] `ui/component/FormatItem.kt` (557 lines)
 - [ ] `ui/component/IconButtons.kt` (68 lines)
 - [ ] `ui/component/ModalBottomSheetM2.kt` (184 lines)
 - [ ] `ui/component/ModalBottomSheetM3.kt` (67 lines)
-- [ ] `ui/component/PreferenceItems.kt` (855 lines)
+- [~] `ui/component/PreferenceItems.kt` (855 lines) — items done, caution/hint cards not
 - [ ] `ui/component/SearchBar.kt` (94 lines)
 - [ ] `ui/component/SegementedButton.kt` (34 lines)
 - [ ] `ui/component/SelectionGroup.kt` (207 lines)
@@ -51,46 +51,46 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/download/HomePageViewModel.kt` (145 lines)
 - [ ] `ui/page/download/MeteredNetworkDialog.kt` (60 lines)
 - [ ] `ui/page/download/NotificationPermissionDialog.kt` (39 lines)
-- [ ] `ui/page/download/PlaylistSelectionDialog.kt` (115 lines)
+- [x] `ui/page/download/PlaylistSelectionDialog.kt` (115 lines)
 - [ ] `ui/page/downloadv2/ActionSheet.kt` (517 lines)
 - [ ] `ui/page/downloadv2/configure/DownloadDialogV2.kt` (1177 lines)
 - [ ] `ui/page/downloadv2/configure/DownloadDialogViewModel.kt` (236 lines)
 - [ ] `ui/page/downloadv2/configure/FormatPage.kt` (1089 lines)
 - [ ] `ui/page/downloadv2/configure/InputUrlDialog.kt` (548 lines)
-- [ ] `ui/page/downloadv2/configure/PlaylistSelectionPage.kt` (390 lines)
+- [~] `ui/page/downloadv2/configure/PlaylistSelectionPage.kt` (390 lines) — preset sheet after selection missing
 - [ ] `ui/page/downloadv2/DownloadPageV2.kt` (815 lines)
 - [ ] `ui/page/downloadv2/TopBarNestedScrollConnection.kt` (95 lines)
-- [ ] `ui/page/downloadv2/VideoCardV2.kt` (666 lines)
+- [~] `ui/page/downloadv2/VideoCardV2.kt` (666 lines) — grid/list switch missing
 - [ ] `ui/page/download/VideoSectionSlider.kt` (365 lines)
 - [ ] `ui/page/NavigationDrawer.kt` (430 lines)
-- [ ] `ui/page/settings/about/AboutPage.kt` (267 lines)
-- [ ] `ui/page/settings/about/CreditsPage.kt` (138 lines)
+- [x] `ui/page/settings/about/AboutPage.kt` (267 lines) — Seal-only Sponsor/Telegram/Matrix rows left out
+- [~] `ui/page/settings/about/CreditsPage.kt` (138 lines) — list ported, illustration not
 - [ ] `ui/page/settings/about/SponsorPage.kt` (511 lines)
-- [ ] `ui/page/settings/about/UpdatePage.kt` (211 lines)
-- [ ] `ui/page/settings/appearance/AppearancePreferences.kt` (316 lines)
-- [ ] `ui/page/settings/appearance/DarkThemePreferences.kt` (93 lines)
+- [~] `ui/page/settings/about/UpdatePage.kt` (211 lines) — Preview channel is the same as Stable until pre-releases exist
+- [~] `ui/page/settings/appearance/AppearancePreferences.kt` (316 lines) — language page is English only; pager does not snap
+- [x] `ui/page/settings/appearance/DarkThemePreferences.kt` (93 lines)
 - [ ] `ui/page/settings/appearance/LanguagesPage.kt` (275 lines)
 - [ ] `ui/page/settings/BasePreferencePage.kt` (58 lines)
 - [ ] `ui/page/settings/command/CommandTemplateDialog.kt` (225 lines)
 - [ ] `ui/page/settings/command/TemplateEditPage.kt` (222 lines)
 - [ ] `ui/page/settings/command/TemplateListPage.kt` (421 lines)
 - [ ] `ui/page/settings/directory/DirectoryPreferenceDialog.kt` (101 lines)
-- [ ] `ui/page/settings/directory/DownloadDirectoryPreferences.kt` (615 lines)
+- [~] `ui/page/settings/directory/DownloadDirectoryPreferences.kt` (615 lines) — SD card and output template dialog missing
 - [ ] `ui/page/settings/format/DownloadFormatPreferences.kt` (422 lines)
 - [ ] `ui/page/settings/format/FormatSettingDialogs.kt` (982 lines)
-- [ ] `ui/page/settings/format/SubtitlePreference.kt` (253 lines)
+- [x] `ui/page/settings/format/SubtitlePreference.kt` (253 lines)
 - [ ] `ui/page/settings/general/AdvancedSettingDialogs.kt` (102 lines)
-- [ ] `ui/page/settings/general/GeneralDownloadPreferences.kt` (543 lines)
-- [ ] `ui/page/settings/general/YtdlpUpdateDialog.kt` (212 lines)
-- [ ] `ui/page/settings/interaction/InteractionPreferencePage.kt` (78 lines)
-- [ ] `ui/page/settings/interaction/InterfaceCustomizationDialogs.kt` (56 lines)
+- [~] `ui/page/settings/general/GeneralDownloadPreferences.kt` (543 lines) — sponsorblock categories dialog and archive editor are simpler
+- [~] `ui/page/settings/general/YtdlpUpdateDialog.kt` (212 lines) — interval dropdown cycles on tap
+- [x] `ui/page/settings/interaction/InteractionPreferencePage.kt` (78 lines)
+- [x] `ui/page/settings/interaction/InterfaceCustomizationDialogs.kt` (56 lines)
 - [ ] `ui/page/settings/network/CookieProfilesPage.kt` (513 lines)
 - [ ] `ui/page/settings/network/CookiesViewModel.kt` (69 lines)
-- [ ] `ui/page/settings/network/NetworkPreferences.kt` (190 lines)
-- [ ] `ui/page/settings/network/NetworkSettingDialogs.kt` (188 lines)
+- [~] `ui/page/settings/network/NetworkPreferences.kt` (190 lines) — cookie profiles page missing, aria2 library not bundled yet
+- [x] `ui/page/settings/network/NetworkSettingDialogs.kt` (188 lines)
 - [ ] `ui/page/settings/network/WebViewPage.kt` (148 lines)
 - [ ] `ui/page/settings/SettingsPage.kt` (245 lines)
-- [ ] `ui/page/settings/troubleshooting/TroubleshootingPage.kt` (188 lines)
+- [~] `ui/page/settings/troubleshooting/TroubleshootingPage.kt` (188 lines) — issue rows are not grouped in an outlined card
 - [ ] `ui/page/UpdateDialog.kt` (136 lines)
 - [ ] `ui/page/videolist/ExportImportDialog.kt` (205 lines)
 - [ ] `ui/page/videolist/RemoveItemDialog.kt` (60 lines)
@@ -98,27 +98,27 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/videolist/VideoListPage.kt` (665 lines)
 - [ ] `ui/page/videolist/VideoListViewModel.kt` (148 lines)
 - [ ] `ui/page/WelcomeDialog.kt` (104 lines)
-- [ ] `ui/page/YtdlpUpdater.kt` (49 lines)
+- [x] `ui/page/YtdlpUpdater.kt` (49 lines)
 - [ ] `ui/svg/drawablevectors/Coder.kt` (1451 lines)
 - [ ] `ui/svg/drawablevectors/Download.kt` (411 lines)
 - [ ] `ui/svg/__DrawableVectors.kt` (3 lines)
 - [ ] `ui/svg/drawablevectors/VideoFiles.kt` (511 lines)
 - [ ] `ui/svg/drawablevectors/VideoSteaming.kt` (592 lines)
 - [ ] `ui/svg/VectorPreviews.kt` (47 lines)
-- [ ] `ui/theme/ColorScheme.kt` (181 lines)
+- [~] `ui/theme/ColorScheme.kt` (181 lines) — fixed colour roles partly
 - [ ] `ui/theme/Shape.kt` (5 lines)
-- [ ] `ui/theme/Theme.kt` (100 lines)
+- [x] `ui/theme/Theme.kt` (100 lines)
 - [ ] `ui/theme/Type.kt` (35 lines)
 - [ ] `util/DatabaseUtil.kt` (137 lines)
 - [ ] `util/DateTimeUtil.kt` (21 lines)
-- [ ] `util/DownloadUtil.kt` (1004 lines)
+- [~] `util/DownloadUtil.kt` (1004 lines) — format-id selection, clips, split by chapter, SD card missing
 - [ ] `util/FileUtil.kt` (228 lines)
 - [ ] `util/LanguageSettings.kt` (118 lines)
 - [ ] `util/NotificationUtil.kt` (262 lines)
 - [ ] `util/PreferenceUtil.kt` (633 lines)
 - [ ] `util/SponsorData.kt` (27 lines)
 - [ ] `util/SponsorUtil.kt` (52 lines)
-- [ ] `util/TextUtil.kt` (144 lines)
+- [~] `util/TextUtil.kt` (144 lines) — URL matching only
 - [ ] `util/UpdateUtil.kt` (346 lines)
 - [ ] `util/VideoInfo.kt` (202 lines)
 - [ ] `App.kt` (228 lines)
@@ -128,3 +128,4 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `QuickDownloadActivity.kt` (169 lines)
 - [ ] `NotificationActionReceiver.kt` (69 lines)
 - [ ] `CrashReportActivity.kt` (94 lines)
+- [x] `color/` (Seal's bundled Monet and HCT) — ported as `src/theme.rs`, using the `material-colors` crate for HCT
