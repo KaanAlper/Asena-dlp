@@ -329,9 +329,6 @@ fn trouble_rows(sh: &Shared, st: &Settings) -> Vec<PrefItem> {
         if s.is_empty() { sh.ytdlp_version.lock().unwrap().clone() } else { s }
     };
     vec![
-        info("Encountered an error? Before reporting a new issue, please search our issue tracker. Many common problems have already been addressed and documented there."),
-        row("issue_asena", 5, "Asena Issue Tracker", "", false, "outlined_open_in_new", true),
-        row("issue_ytdlp", 5, "yt-dlp Issue Tracker", "", false, "outlined_open_in_new", true),
         pref("h_update", 0, "Update", "", false, ""),
         row("ytdlp_update", 12, "Update yt-dlp", &ytdlp, false, "outlined_update", true),
         pref("h_network", 0, "Network", "", false, ""),
@@ -749,6 +746,7 @@ fn show_page(ui: &App, sh: &Shared) {
         }
         id => {
             ui.set_look_header(id == "look");
+            ui.set_trouble_header(id == "trouble");
             if id == "look" {
                 let st = sh.settings.lock().unwrap();
                 ui.set_swatches(swatch_rows(&st));

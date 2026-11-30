@@ -29,7 +29,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [~] `ui/component/DialogItems.kt` (216 lines) — radio items done, checkbox/switch items not
 - [~] `ui/component/Dialogs.kt` (331 lines) — SealDialog done
 - [~] `ui/component/DownloadQueueItem.kt` (354 lines) — CustomCommandTaskItem + animated indeterminate Spinner done (no harmonized green/tinted surface yet)
-- [~] `ui/component/FormatItem.kt` (557 lines) — cards done (no long-press copy on suggested), preview header done
+- [x] `ui/component/FormatItem.kt` (557 lines)
 - [ ] `ui/component/IconButtons.kt` (68 lines)
 - [ ] `ui/component/ModalBottomSheetM2.kt` (184 lines)
 - [ ] `ui/component/ModalBottomSheetM3.kt` (67 lines)
@@ -45,7 +45,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/AppEntry.kt` (266 lines)
 - [ ] `ui/page/AppUpdater.kt` (113 lines)
 - [x] `ui/page/command/TaskListPage.kt` (410 lines)
-- [~] `ui/page/command/TaskLogPage.kt` (165 lines) — full log view, Expand horizontal scroll toggle, Copy log / Copy report / Cancel / Restart chips done (text is not selectable, no auto-scroll to bottom)
+- [~] `ui/page/command/TaskLogPage.kt` (165 lines) — full log view, auto-scroll to bottom, Expand horizontal scroll toggle, Copy log / Copy report / Cancel / Restart chips done (text is not selectable)
 - [ ] `ui/page/download/DownloadPage.kt` (805 lines)
 - [ ] `ui/page/download/DownloadSettingsDialog.kt` (622 lines)
 - [ ] `ui/page/download/HomePageViewModel.kt` (145 lines)
@@ -62,7 +62,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/downloadv2/TopBarNestedScrollConnection.kt` (95 lines)
 - [x] `ui/page/downloadv2/VideoCardV2.kt` (666 lines)
 - [ ] `ui/page/download/VideoSectionSlider.kt` (365 lines)
-- [~] `ui/page/NavigationDrawer.kt` (430 lines) — modal drawer with Download queue, Downloads, Custom command, Settings + Quick Settings shortcuts done (Seal-only Sponsor left out, desktop NavigationRail not added)
+- [x] `ui/page/NavigationDrawer.kt` (430 lines) — modal drawer + wide-window NavigationRail (`>= 720px`) done (Seal-only Sponsor left out)
 - [x] `ui/page/settings/about/AboutPage.kt` (267 lines) — Seal-only Sponsor/Telegram/Matrix rows left out
 - [~] `ui/page/settings/about/CreditsPage.kt` (138 lines) — list ported, illustration not
 - [ ] `ui/page/settings/about/SponsorPage.kt` (511 lines)
@@ -90,7 +90,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [x] `ui/page/settings/network/NetworkSettingDialogs.kt` (188 lines)
 - [ ] `ui/page/settings/network/WebViewPage.kt` (148 lines)
 - [ ] `ui/page/settings/SettingsPage.kt` (245 lines)
-- [~] `ui/page/settings/troubleshooting/TroubleshootingPage.kt` (188 lines) — issue rows are not grouped in an outlined card
+- [x] `ui/page/settings/troubleshooting/TroubleshootingPage.kt` (188 lines)
 - [x] `ui/page/UpdateDialog.kt` (136 lines)
 - [x] `ui/page/videolist/ExportImportDialog.kt` (205 lines)
 - [x] `ui/page/videolist/RemoveItemDialog.kt` (60 lines)
