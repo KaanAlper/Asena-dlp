@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Asena-dlp: a she-wolf head built from straight facets. -->
-  <path fill="#DCDCE0" stroke="#DCDCE0" stroke-width="5" stroke-linejoin="round"
-    d="M128 62 L104 58 L62 8 L40 96 L22 134 L62 148 L44 186 L92 196 L112 236 L128 248 L144 236 L164 196 L212 186 L194 148 L234 134 L216 96 L194 8 L152 58 Z"/>
-  <path fill="#3A3A40" d="M62 36 L94 66 L58 94 Z M194 36 L162 66 L198 94 Z"/>
-  <path fill="#B4B4BA" d="M128 66 L102 62 L88 104 L112 134 L106 190 L128 214 L150 190 L144 134 L168 104 L154 62 Z"/>
-  <path fill="#E3A83B" d="M64 112 L112 130 L108 140 L68 126 Z M192 112 L144 130 L148 140 L188 126 Z"/>
-  <path fill="#2A2A2F" d="M128 72 L134 108 L128 124 L122 108 Z M112 206 L144 206 L128 228 Z"/>
-</svg>

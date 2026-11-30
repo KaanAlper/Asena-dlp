@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.asena.dlp"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 34
         versionCode = appVersionCode
         versionName = appVersion
