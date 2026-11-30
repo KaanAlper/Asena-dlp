@@ -137,33 +137,22 @@ impl Engine {
         std::fs::read_to_string(self.version_file()).ok().map(|s| s.trim().to_string())
     }
 
-    /// The newest yt-dlp tag, read from the release page's redirect: the GitHub API is rate limited
-    /// (60 requests an hour per address), this is not.
-    pub fn latest_tag() -> Result<String, String> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .user_agent("Asena-dlp")
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .build()
-            .into();
-        let resp = agent
-            .get("https://github.com/yt-dlp/yt-dlp/releases/latest")
-            .call()
-            .map_err(|e| e.to_string())?;
-        resp.headers()
-            .get("location")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|l| l.rsplit("/tag/").next())
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty() && !t.contains('/'))
-            .ok_or_else(|| "could not read the latest yt-dlp version".to_string())
+    /// Seal's two update channels: stable releases or the nightly builds.
+    pub fn repo(nightly: bool) -> &'static str {
+        if nightly { "yt-dlp/yt-dlp-nightly-builds" } else { "yt-dlp/yt-dlp" }
     }
 
-    /// Downloads the newest yt-dlp zipapp. Returns its tag.
-    pub fn install_latest(&self, progress: impl FnMut(f32)) -> Result<String, String> {
-        let tag = Self::latest_tag()?;
-        let url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp";
-        crate::update::download(url, &self.ytdlp_file(), progress)?;
+    /// The newest yt-dlp tag, read from the release page's redirect: the GitHub API is rate limited
+    /// (60 requests an hour per address), this is not.
+    pub fn latest_tag(nightly: bool) -> Result<String, String> {
+        crate::update::latest_tag(Self::repo(nightly))
+    }
+
+    /// Downloads the newest yt-dlp zipapp from the chosen channel. Returns its tag.
+    pub fn install_latest(&self, nightly: bool, progress: impl FnMut(f32)) -> Result<String, String> {
+        let tag = Self::latest_tag(nightly)?;
+        let url = format!("https://github.com/{}/releases/latest/download/yt-dlp", Self::repo(nightly));
+        crate::update::download(&url, &self.ytdlp_file(), progress)?;
         std::fs::write(self.version_file(), &tag).map_err(|e| e.to_string())?;
         Ok(tag)
     }

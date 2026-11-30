@@ -9,7 +9,7 @@ fn main() {
     std::fs::create_dir_all(&data).unwrap();
     let engine = Engine { data: data.clone(), native: None };
     if !engine.has_ytdlp() {
-        println!("installing yt-dlp: {:?}", engine.install_latest(|_| {}));
+        println!("installing yt-dlp: {:?}", engine.install_latest(false, |_| {}));
     }
     println!("yt-dlp {:?}", engine.ytdlp_version());
     let mut st = Settings::default();

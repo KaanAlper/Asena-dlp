@@ -23,7 +23,8 @@ enum Hue {
 /// `ColorSpec`: the chroma a palette uses and how far it turns the hue.
 #[derive(Clone, Copy)]
 struct Spec {
-    chroma: f64,
+    /// None keeps the colour's own chroma (Seal's default `ColorSpec`).
+    chroma: Option<f64>,
     hue: Hue,
 }
 
@@ -36,8 +37,10 @@ struct Style {
 }
 
 const fn spec(chroma: f64, hue: f64) -> Spec {
-    Spec { chroma, hue: Hue::Shift(hue) }
+    Spec { chroma: Some(chroma), hue: Hue::Shift(hue) }
 }
+
+const KEEP: Spec = Spec { chroma: None, hue: Hue::Shift(0.0) };
 
 const VIBRANT_SECONDARY: &[(i32, i32)] =
     &[(0, 18), (41, 15), (61, 10), (101, 12), (131, 15), (181, 18), (251, 15), (301, 12), (360, 12)];
@@ -62,8 +65,8 @@ fn style(i: usize) -> Style {
         },
         STYLE_VIBRANT => Style {
             accent1: spec(48.0, 0.0),
-            accent2: Spec { chroma: 24.0, hue: Hue::Rotation(VIBRANT_SECONDARY) },
-            accent3: Spec { chroma: 32.0, hue: Hue::Rotation(VIBRANT_TERTIARY) },
+            accent2: Spec { chroma: Some(24.0), hue: Hue::Rotation(VIBRANT_SECONDARY) },
+            accent3: Spec { chroma: Some(32.0), hue: Hue::Rotation(VIBRANT_TERTIARY) },
             neutral1: spec(10.0, 0.0),
             neutral2: spec(12.0, 0.0),
         },
@@ -107,7 +110,8 @@ pub fn to_argb(c: Rgb) -> u32 {
 fn transform(key: u32, tone: f64, s: Spec) -> u32 {
     let mut h = Hct::new(rgb(key));
     h.set_tone(tone);
-    h.set_chroma(s.chroma);
+    let chroma = s.chroma.unwrap_or(h.get_chroma());
+    h.set_chroma(chroma);
     let shift = match s.hue {
         Hue::Shift(d) => d,
         Hue::Rotation(l) => hue_rotation(h.get_hue(), l),
@@ -149,10 +153,37 @@ pub struct Scheme {
 /// `dynamicColorScheme(isLight)` for a seed colour and a palette style.
 pub fn scheme(seed: u32, style_index: usize, light: bool, high_contrast: bool) -> Scheme {
     let st = style(style_index);
-    let a1 = |t: f64| transform(seed, t, st.accent1);
-    let a2 = |t: f64| transform(seed, t, st.accent2);
-    let n1 = |t: f64| transform(seed, t, st.neutral1);
-    let n2 = |t: f64| transform(seed, t, st.neutral2);
+    build(
+        light,
+        high_contrast,
+        &|t| transform(seed, t, st.accent1),
+        &|t| transform(seed, t, st.accent2),
+        &|t| transform(seed, t, st.neutral1),
+        &|t| transform(seed, t, st.neutral2),
+    )
+}
+
+/// The same scheme from the system's dynamic colours (`ColorScheme.toTonalPalettes`): each palette is the
+/// key colour at other tones. `keys` = primary, secondary, surface, surfaceVariant of the dark system scheme.
+pub fn scheme_from_keys(keys: [u32; 4], light: bool, high_contrast: bool) -> Scheme {
+    build(
+        light,
+        high_contrast,
+        &|t| transform(keys[0], t, KEEP),
+        &|t| transform(keys[1], t, KEEP),
+        &|t| transform(keys[2], t, KEEP),
+        &|t| transform(keys[3], t, KEEP),
+    )
+}
+
+fn build(
+    light: bool,
+    high_contrast: bool,
+    a1: &dyn Fn(f64) -> u32,
+    a2: &dyn Fn(f64) -> u32,
+    n1: &dyn Fn(f64) -> u32,
+    n2: &dyn Fn(f64) -> u32,
+) -> Scheme {
     let mut s = if light {
         Scheme {
             background: n1(98.0),

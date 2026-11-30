@@ -246,20 +246,28 @@ export component PrefRow inherits Rectangle {
     in property <PrefItem> item;
     callback clicked();
     callback toggled();
-    background: ta.pressed && item.kind != 0 && item.kind != 6 ? Theme.surface-hi : transparent;
+    background: ta.pressed && item.enabled && item.kind != 0 && item.kind != 6 ? Theme.surface-hi : transparent;
     VerticalLayout {
+        opacity: item.enabled ? 1.0 : 0.62;
         padding-top: item.kind == 0 ? 20px : item.kind == 7 ? 20px : item.kind == 10 ? 16px : 12px;
         padding-bottom: item.kind == 0 ? 8px : item.kind == 7 ? 20px : item.kind == 10 ? 16px : 12px;
         if item.kind == 0: HorizontalLayout {
             padding-left: 16px;
             Text { text: item.title; color: Theme.accent; font-size: 14px; font-weight: 500; }
         }
+        if item.kind == 11: VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 16px;
+            Icon { source: @image-url("icons/m/outlined_info.svg"); tint: Theme.text; width: 24px; height: 24px; }
+            Text { text: item.desc; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+        }
         if item.kind == 6: HorizontalLayout {
             padding-left: 16px;
             padding-right: 16px;
             Text { text: item.desc; color: Theme.text; font-size: 14px; wrap: word-wrap; }
         }
-        if item.kind != 0 && item.kind != 6: HorizontalLayout {
+        if item.kind != 0 && item.kind != 6 && item.kind != 11: HorizontalLayout {
             padding-left: item.kind == 7 ? 16px : 8px;
             padding-right: item.kind == 7 ? 16px : 8px;
             spacing: 0px;
@@ -283,7 +291,7 @@ export component PrefRow inherits Rectangle {
                 if item.desc != "": Text { text: item.desc; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
                 if item.value != "" && item.kind != 1 && item.kind != 7 && item.kind != 8: Text { text: item.value; color: Theme.accent; font-size: 14px; overflow: elide; }
             }
-            if item.kind == 2 || item.kind == 3 || item.kind == 4 || item.kind == 5: Rectangle { width: 8px; }
+            if item.kind == 2 || item.kind == 3 || item.kind == 4 || item.kind == 5 || item.kind == 12: Rectangle { width: 8px; }
             if item.kind == 1: Rectangle {
                 width: 20px + 52px + 6px;
                 Switch { x: 20px; y: (parent.height - self.height) / 2; on: item.on; }
@@ -302,7 +310,16 @@ export component PrefRow inherits Rectangle {
             if item.kind == 8: Rectangle {
                 width: 6px + 52px + 6px;
                 Switch { x: 6px; y: (parent.height - self.height) / 2; on: item.on; }
-                TouchArea { clicked => { root.toggled(); } }
+                TouchArea { enabled: item.enabled; clicked => { root.toggled(); } }
+            }
+            if item.kind == 12: Rectangle {
+                width: 8px + 1px + 8px;
+                Rectangle { x: 8px; width: 1px; height: 32px; y: (parent.height - self.height) / 2; background: Theme.text; opacity: 0.3; }
+            }
+            if item.kind == 12: Rectangle {
+                width: 48px;
+                Icon { source: @image-url("icons/m/outlined_settings.svg"); tint: Theme.text; width: 24px; height: 24px; x: 12px; y: (parent.height - self.height) / 2; }
+                TouchArea { enabled: item.enabled; clicked => { root.toggled(); } }
             }
             if item.kind == 10: Rectangle {
                 width: 40px;
@@ -310,7 +327,7 @@ export component PrefRow inherits Rectangle {
             }
         }
     }
-    ta := TouchArea { enabled: item.kind != 0 && item.kind != 6; clicked => { root.clicked(); } }
+    ta := TouchArea { enabled: item.enabled && item.kind != 0 && item.kind != 6 && item.kind != 11; clicked => { root.clicked(); } }
 }
 
 /// Seal's LargeTopAppBar: a back button, then the title in large type.

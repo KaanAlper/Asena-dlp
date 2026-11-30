@@ -219,7 +219,7 @@ fn load_icon(name: &str) -> Option<Image> {
 }
 
 fn pref(key: &str, kind: i32, title: &str, desc: &str, on: bool, value: &str) -> PrefItem {
-    PrefItem { key: key.into(), kind, title: title.into(), desc: desc.into(), on, value: value.into(), icon: Image::default(), has_icon: false }
+    PrefItem { key: key.into(), kind, title: title.into(), desc: desc.into(), on, value: value.into(), icon: Image::default(), has_icon: false, enabled: true }
 }
 
 fn pref_on(page: &str, mut p: PrefItem) -> PrefItem {
@@ -228,6 +228,115 @@ fn pref_on(page: &str, mut p: PrefItem) -> PrefItem {
         p.has_icon = true;
     }
     p
+}
+
+/// One row with an explicit icon and enabled state (Seal passes both at every call site).
+fn row(key: &str, kind: i32, title: &str, desc: &str, on: bool, icon: &str, enabled: bool) -> PrefItem {
+    let mut p = pref(key, kind, title, desc, on, "");
+    if let Some(img) = load_icon(icon) {
+        p.icon = img;
+        p.has_icon = true;
+    }
+    p.enabled = enabled;
+    p
+}
+
+const CUSTOM_HINT: &str = "Some options are unavailable when using custom command";
+
+fn info(text: &str) -> PrefItem {
+    pref("info", 11, "", text, false, "")
+}
+
+/// AppearancePreferences.kt: dynamic colour, dark theme, language (the sample card and picker sit above).
+fn look_rows(st: &Settings) -> Vec<PrefItem> {
+    let mode = st.get("dark_theme");
+    let dark = mode != "Off";
+    vec![
+        row("dynamic_color", 1, "Dynamic color", "Apply colors from wallpapers to the app theme", dynamic_on(st), "outlined_colorize", true),
+        row("dark_theme", 8, "Dark theme", &mode, dark, if dark { "outlined_dark_mode" } else { "outlined_light_mode" }, true),
+        row("language", 4, "Display language", "English", false, "outlined_translate", true),
+    ]
+}
+
+/// GeneralDownloadPreferences.kt, row by row.
+fn general_rows(sh: &Shared, st: &Settings) -> Vec<PrefItem> {
+    let custom = st.use_custom_command;
+    let ic = |on: bool, a: &'static str, b: &'static str| if on { a } else { b };
+    let mut v = Vec::new();
+    if custom {
+        v.push(info(CUSTOM_HINT));
+    }
+    let ytdlp = {
+        let s = sh.ytdlp_status.lock().unwrap().clone();
+        if s.is_empty() { sh.ytdlp_version.lock().unwrap().clone() } else { s }
+    };
+    v.push(row("ytdlp_update", 12, "Update yt-dlp", &ytdlp, false, "outlined_update", true));
+    let n = st.on("notification");
+    v.push(row("notification", 1, "Download notification", "Notify of downloaded files and progress", n, ic(n, "outlined_notifications_active", "outlined_notifications"), true));
+    let c = st.on("configure");
+    v.push(row("configure", 1, "Configure before download", "Configure preferences before downloading", c, ic(c, "outlined_done_all", "outlined_remove_done"), true));
+    v.push(row("thumbnail", 1, "Save thumbnail", "Save video thumbnail as a file", st.on("thumbnail"), "outlined_image", !custom));
+    let dbg = st.on("debug");
+    v.push(row("debug", 1, "Detailed output", "Print detailed messages when downloading", dbg, ic(dbg, "outlined_print", "outlined_print_disabled"), !custom));
+    v.push(pref("h_privacy", 0, "Privacy", "", false, ""));
+    let pm = st.on("private_mode");
+    v.push(row("private_mode", 1, "Incognito", "Disable download history", pm, ic(pm, "outlined_history_toggle_off", "outlined_history"), !custom));
+    let dp = st.on("disable_preview");
+    v.push(row("disable_preview", 1, "Disable preview", "No display of thumbnails during download", dp, ic(dp, "outlined_visibility_off", "outlined_visibility"), !custom));
+    v.push(pref("h_advanced", 0, "Advanced", "", false, ""));
+    v.push(row("playlist", 1, "Download playlist", "Download multiple videos from a playlist", st.on("playlist"), "outlined_playlist_add_check", !custom));
+    v.push(row("download_archive", 8, "Download archive", "Record downloaded video IDs in an archive to avoid duplicate downloads", st.on("download_archive"), "outlined_archive", true));
+    v.push(row("sponsorblock", 8, "SponsorBlock", "Remove or mark segments in videos with SponsorBlock API", st.on("sponsorblock"), "outlined_money_off", !custom));
+    if st.on("subtitle") {
+        v.push(info("Subtitles may be mistimed when removing SponsorBlock segments."));
+    }
+    v
+}
+
+/// DownloadDirectoryPreferences.kt (the SD card row needs Android's document picker and is not ported).
+fn directory_rows(st: &Settings) -> Vec<PrefItem> {
+    let custom = st.use_custom_command;
+    let private = st.on("private_directory");
+    let mut v = Vec::new();
+    if custom {
+        v.push(info(CUSTOM_HINT));
+    }
+    v.push(pref("h_general", 0, "General", "", false, ""));
+    if !custom {
+        v.push(row("video_dir", 2, "Video folder", &st.dir("video"), false, "outlined_video_library", !private));
+        v.push(row("audio_dir", 2, "Audio folder", &st.dir("audio"), false, "outlined_library_music", !private));
+    }
+    let cd = st.get("custom_dir");
+    v.push(row("custom_dir", 2, "Custom command directory", if cd.is_empty() { "Tap to set up directory" } else { &cd }, false, "outlined_folder", true));
+    v.push(row("subdirectory", 4, "Save to subdirectory", "Save files in folders named as respective fields", false, "outlined_snippet_folder", !custom));
+    v.push(pref("h_privacy", 0, "Privacy", "", false, ""));
+    v.push(row("private_directory", 1, "Private directory", "Store downloads in a hidden directory", private, "outlined_tab_unselected", !custom));
+    v.push(pref("h_advanced", 0, "Advanced", "", false, ""));
+    v.push(row("output_template", 2, "Output template", "Specify the template for output file names", false, "outlined_folder_special", !custom));
+    v.push(row("restrict_filenames", 1, "Restrict filenames", "Limit filenames to specific characters to ensure compatibility", st.on("restrict_filenames"), "outlined_spellcheck", true));
+    v.push(row("clear_temp", 5, "Clear temporary files", "Delete all temporary files from the temporary directory", false, "outlined_folder_delete", true));
+    v
+}
+
+/// NetworkPreferences.kt, row by row.
+fn network_rows(st: &Settings) -> Vec<PrefItem> {
+    let custom = st.use_custom_command;
+    let aria2c = st.on("aria2c");
+    let cell = st.on("cellular");
+    let mut v = Vec::new();
+    if custom {
+        v.push(info(CUSTOM_HINT));
+    }
+    v.push(pref("h_general", 0, "General", "", false, ""));
+    v.push(row("rate_limit", 8, "Rate limit", "Limit the maximum download speed", st.on("rate_limit"), "outlined_speed", !custom));
+    v.push(row("cellular", 1, "Download using cellular", "Allow downloading media when connected to metered networks", cell, if cell { "outlined_signal_cellular_4_bar" } else { "outlined_signal_cellular_connected_no_internet_4_bar" }, true));
+    v.push(pref("h_advanced", 0, "Advanced", "", false, ""));
+    v.push(row("aria2c", 1, "Aria2", "Use aria2c as the external downloader", aria2c, "outlined_bolt", true));
+    v.push(row("proxy", 8, "Proxy", "Use proxy for internet connections", st.on("proxy"), "outlined_vpn_key", !custom));
+    v.push(row("concurrent", 3, "Multi-threaded download", "Download more parts of M3U8/MPD videos in parallel", false, "outlined_offline_bolt", !aria2c && !custom));
+    v.push(row("force_ipv4", 1, "Force IPv4", "Make all connections via IPv4", st.on("force_ipv4"), "outlined_settings_ethernet", !custom));
+    v.push(row("cookies_file", 2, "Cookies", "Use Netscape formatted cookies for downloads", false, "outlined_cookie", true));
+    v
 }
 
 fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
@@ -241,6 +350,13 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
     }
     if page == "languages" {
         return vec![radio("radio:English", "English", true)];
+    }
+    match page {
+        "general" => return general_rows(sh, &st),
+        "directory" => return directory_rows(&st),
+        "network" => return network_rows(&st),
+        "look" => return look_rows(&st),
+        _ => {}
     }
     if page == "settings" {
         return SETTINGS_PAGES.iter().map(|(k, t, d)| pref_on("settings", pref(k, 7, t, d, false, ""))).collect();
@@ -293,6 +409,14 @@ fn col(argb: u32) -> slint::Color {
     slint::Color::from_argb_encoded(argb)
 }
 
+/// `DYNAMIC_COLOR`: on by default where the system offers it (PreferenceUtil.kt).
+fn dynamic_on(st: &Settings) -> bool {
+    match st.values.get("dynamic_color") {
+        Some(v) => v == "1",
+        None => platform::system_dynamic_keys().is_some(),
+    }
+}
+
 /// Seal's `SealTheme`: the stored seed, palette style and dark/light choice become the colours.
 fn apply_theme(ui: &App, st: &Settings) {
     let seed: u32 = st.get("theme_color").parse().unwrap_or(theme::DEFAULT_SEED);
@@ -302,7 +426,10 @@ fn apply_theme(ui: &App, st: &Settings) {
         "Follow system" => ui.get_system_dark(),
         _ => true,
     };
-    let sc = theme::scheme(seed, style, !dark, st.on("high_contrast"));
+    let sc = match (dynamic_on(st), platform::system_dynamic_keys()) {
+        (true, Some(keys)) => theme::scheme_from_keys(keys, !dark, st.on("high_contrast")),
+        _ => theme::scheme(seed, style, !dark, st.on("high_contrast")),
+    };
     let t = ui.global::<Theme>();
     t.set_dark(dark);
     t.set_bg(col(sc.background));
@@ -327,17 +454,18 @@ fn apply_theme(ui: &App, st: &Settings) {
 
 /// The colour picker: ten seeds in four styles each, then Monochrome (`ColorButtons`).
 fn swatch_rows(st: &Settings) -> ModelRc<SwatchItem> {
+    let dynamic = dynamic_on(st) && platform::system_dynamic_keys().is_some();
     let seed: u32 = st.get("theme_color").parse().unwrap_or(theme::DEFAULT_SEED);
     let style: usize = st.get("palette_style").parse().unwrap_or(theme::STYLE_MONOCHROME);
     let mut rows = Vec::new();
     for c in theme::color_list() {
         for s in 0..theme::STYLE_MONOCHROME {
             let (a, b, d) = theme::swatch(c, s);
-            rows.push(SwatchItem { c1: col(a), c2: col(b), c3: col(d), selected: seed == c && style == s });
+            rows.push(SwatchItem { c1: col(a), c2: col(b), c3: col(d), selected: !dynamic && seed == c && style == s });
         }
     }
     let (a, b, d) = theme::swatch(0xFF00_0000, theme::STYLE_MONOCHROME);
-    rows.push(SwatchItem { c1: col(a), c2: col(b), c3: col(d), selected: style == theme::STYLE_MONOCHROME });
+    rows.push(SwatchItem { c1: col(a), c2: col(b), c3: col(d), selected: !dynamic && style == theme::STYLE_MONOCHROME });
     model(rows)
 }
 
@@ -948,6 +1076,20 @@ fn wire_prefs(ui: &App, sh: &Sh) {
             }
             return;
         }
+        if key == "dynamic_color" {
+            if platform::system_dynamic_keys().is_none() {
+                toast(&ui, "Dynamic color needs Android 12 or newer");
+                return;
+            }
+            let on = !dynamic_on(&s.settings.lock().unwrap());
+            s.settings.lock().unwrap().set("dynamic_color", if on { "1" } else { "0" });
+            s.save();
+            let st = s.settings.lock().unwrap().clone();
+            apply_theme(&ui, &st);
+            ui.set_swatches(swatch_rows(&st));
+            refresh_prefs(&ui, &s);
+            return;
+        }
         if key == "high_contrast" {
             s.settings.lock().unwrap().toggle("high_contrast");
             s.save();
@@ -1000,6 +1142,22 @@ fn wire_prefs(ui: &App, sh: &Sh) {
     ui.on_pref_toggled(move |key| {
         let ui = weak.unwrap();
         let key = key.to_string();
+        if key == "ytdlp_update" {
+            // the gear next to "Update yt-dlp" opens the channel dialog
+            let st = s.settings.lock().unwrap();
+            ui.set_ytdlp_channel(if st.get("ytdlp_channel") == "Stable" { 0 } else { 1 });
+            ui.set_ytdlp_interval(if !st.on("ytdlp_auto_update") {
+                0
+            } else {
+                match st.get("ytdlp_interval").parse::<u64>().unwrap_or(604_800_000) {
+                    86_400_000 => 1,
+                    2_592_000_000 => 3,
+                    _ => 2,
+                }
+            });
+            ui.set_ytdlp_open(true);
+            return;
+        }
         if key == "dark_theme" {
             let off = s.settings.lock().unwrap().get("dark_theme") == "Off";
             s.settings.lock().unwrap().set("dark_theme", if off { "On" } else { "Off" });
@@ -1072,6 +1230,23 @@ fn wire_prefs(ui: &App, sh: &Sh) {
         s.save();
         refresh_prefs(&ui, &s);
     });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_ytdlp_confirmed(move || {
+        let ui = weak.unwrap();
+        ui.set_ytdlp_open(false);
+        {
+            let mut st = s.settings.lock().unwrap();
+            st.set("ytdlp_channel", if ui.get_ytdlp_channel() == 0 { "Stable" } else { "Nightly" });
+            let i = ui.get_ytdlp_interval();
+            st.set("ytdlp_auto_update", if i == 0 { "0" } else { "1" });
+            if i > 0 {
+                st.set("ytdlp_interval", [86_400_000u64, 604_800_000, 2_592_000_000][(i - 1) as usize].to_string());
+            }
+        }
+        s.save();
+    });
+    let weak = ui.as_weak();
+    ui.on_ytdlp_dismissed(move || weak.unwrap().set_ytdlp_open(false));
     let weak = ui.as_weak();
     ui.on_slider_dismissed(move || weak.unwrap().set_slider_open(false));
 
@@ -1177,6 +1352,22 @@ fn text_hint(key: &str) -> &'static str {
     }
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// `UpdateUtil.updateYtDlp`: install from the chosen channel, then remember when.
+fn update_ytdlp(sh: &Sh, progress: impl FnMut(f32)) -> Result<String, String> {
+    let nightly = sh.settings.lock().unwrap().get("ytdlp_channel") != "Stable";
+    let tag = sh.engine.install_latest(nightly, progress)?;
+    if let Some(v) = sh.engine.ytdlp_version() {
+        *sh.ytdlp_version.lock().unwrap() = v;
+    }
+    sh.settings.lock().unwrap().set("ytdlp_last_update", now_ms().to_string());
+    sh.save();
+    Ok(tag)
+}
+
 fn run_action(ui: &App, sh: &Sh, key: &str) {
     match key {
         "ytdlp_update" => {
@@ -1185,21 +1376,23 @@ fn run_action(ui: &App, sh: &Sh, key: &str) {
             let (weak, s) = (ui.as_weak(), sh.clone());
             std::thread::spawn(move || {
                 let (w, s2) = (weak.clone(), s.clone());
-                let res = s.engine.install_latest(move |p| {
+                let res = update_ytdlp(&s, move |p| {
                     *s2.ytdlp_status.lock().unwrap() = format!("Downloading yt-dlp · {:.0}%", p * 100.0);
                     let s3 = s2.clone();
                     ui_do(&w, move |ui| refresh_prefs(ui, &s3));
                 });
-                let ver = s.engine.ytdlp_version();
-                *s.ytdlp_status.lock().unwrap() = match &res {
-                    Ok(_) => "Using the latest version of yt-dlp".into(),
-                    Err(e) => format!("Could not install the latest yt-dlp version: {e}"),
+                let version = s.ytdlp_version.lock().unwrap().clone();
+                // Seal: a toast with R.string.yt_dlp_up_to_date and the version, or yt_dlp_update_fail
+                let msg = match &res {
+                    Ok(_) => format!("Using the latest version of yt-dlp ({version})"),
+                    Err(_) => "Could not install the latest yt-dlp version. Please make sure you are connected to the Internet and try again.".to_string(),
                 };
-                if let Some(v) = ver {
-                    *s.ytdlp_version.lock().unwrap() = v;
-                }
+                *s.ytdlp_status.lock().unwrap() = String::new();
                 let s3 = s.clone();
-                ui_do(&weak, move |ui| refresh_prefs(ui, &s3));
+                ui_do(&weak, move |ui| {
+                    refresh_prefs(ui, &s3);
+                    toast(ui, &msg);
+                });
             });
         }
         "clear_temp" => {
@@ -1432,7 +1625,7 @@ fn bootstrap(weak: Weak<App>, sh: Sh) {
     if !sh.engine.has_ytdlp() {
         status("Downloading yt-dlp…");
         let w = weak.clone();
-        let res = sh.engine.install_latest(move |p| {
+        let res = update_ytdlp(&sh, move |p| {
             ui_do(&w, move |ui| ui.set_engine_status(format!("Downloading yt-dlp · {:.0}%", p * 100.0).into()));
         });
         if let Err(e) = res {
@@ -1450,13 +1643,17 @@ fn bootstrap(weak: Weak<App>, sh: Sh) {
             return;
         }
     }
-    // Sites change all the time; stay on the newest yt-dlp without being asked.
-    if let (Ok(latest), Some(have)) = (Engine::latest_tag(), sh.engine.installed_tag()) {
-        if latest != have && sh.engine.install_latest(|_| {}).is_ok() {
-            if let Some(v) = sh.engine.ytdlp_version() {
-                *sh.ytdlp_version.lock().unwrap() = v;
-            }
-        }
+    // YtdlpUpdater.kt: skip when auto update is off, or when the interval has not passed since the last update.
+    let (auto, last, interval) = {
+        let st = sh.settings.lock().unwrap();
+        (
+            st.on("ytdlp_auto_update"),
+            st.get("ytdlp_last_update").parse::<u64>().unwrap_or(0),
+            st.get("ytdlp_interval").parse::<u64>().unwrap_or(604_800_000),
+        )
+    };
+    if auto && now_ms() >= last + interval {
+        let _ = update_ytdlp(&sh, |_| {});
     }
     if sh.settings.lock().unwrap().on("auto_update") {
         check_app_update(weak, sh, true);

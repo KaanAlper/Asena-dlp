@@ -211,6 +211,9 @@ export component App inherits Window {
     in property <bool> choice-has-icon: false;
     in property <[ChoiceOption]> choice-options;
     in-out property <int> choice-index;
+    in property <bool> ytdlp-open: false;
+    in-out property <int> ytdlp-channel: 1;
+    in-out property <int> ytdlp-interval: 2;
     in property <bool> slider-open: false;
     in property <string> slider-title;
     in property <string> slider-text;
@@ -247,6 +250,8 @@ export component App inherits Window {
     callback pref-toggled(string);
     callback choice-confirmed();
     callback slider-confirmed();
+    callback ytdlp-confirmed();
+    callback ytdlp-dismissed();
     callback slider-dismissed();
     callback choice-dismissed();
     callback text-accepted(string);
@@ -748,6 +753,59 @@ export component App inherits Window {
             alignment: end;
             TextBtn { text: "Cancel"; clicked => { root.choice-dismissed(); } }
             TextBtn { text: "Confirm"; clicked => { root.choice-confirmed(); } }
+        }
+    }
+    // YtdlpUpdateChannelDialog.kt
+    Dialog {
+        open: root.ytdlp-open;
+        title: "Update";
+        icon: @image-url("icons/m/outlined_sync_alt.svg");
+        has-icon: true;
+        dismissed => { root.ytdlp-dismissed(); }
+        Text { text: "Update channel"; color: Theme.accent; font-size: 14px; font-weight: 500; }
+        for opt[i] in ["yt-dlp", "yt-dlp-nightly-builds"]: Rectangle {
+            height: 48px;
+            background: yc.pressed ? Theme.surface-hi : transparent;
+            HorizontalLayout {
+                padding-left: 0px;
+                padding-right: 0px;
+                spacing: 0px;
+                Rectangle { width: 40px; Radio { x: 10px; y: (parent.height - self.height) / 2; on: i == root.ytdlp-channel; } }
+                Text { text: opt; color: Theme.text; font-size: 16px; vertical-alignment: center; horizontal-stretch: 1; }
+                Rectangle {
+                    width: badge.preferred-width + 8px;
+                    height: 20px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 10px;
+                    background: i == 0 ? Theme.accent : Theme.secondary-container;
+                    badge := Text { text: i == 0 ? "Stable" : "Nightly"; color: i == 0 ? Theme.on-accent : Theme.on-secondary-container; font-size: 11px; x: 4px; vertical-alignment: center; height: parent.height; }
+                }
+            }
+            yc := TouchArea { clicked => { root.ytdlp-channel = i; } }
+        }
+        Text { text: "Additional settings"; color: Theme.accent; font-size: 14px; font-weight: 500; }
+        Rectangle {
+            height: 56px;
+            border-radius: Theme.r;
+            border-width: 1px;
+            border-color: Theme.outline;
+            Text { x: 16px; y: 6px; text: "Auto update"; color: Theme.muted; font-size: 12px; }
+            Text {
+                x: 16px;
+                y: 24px;
+                text: root.ytdlp-interval == 0 ? "Disabled" : root.ytdlp-interval == 1 ? "Every day" : root.ytdlp-interval == 2 ? "Every week" : "Every month";
+                color: Theme.text;
+                font-size: 16px;
+            }
+            Image { source: @image-url("icons/m/outlined_expand_more.svg"); colorize: Theme.muted; width: 24px; height: 24px; x: parent.width - 36px; y: 16px; }
+            // the dropdown menu is a tap-to-cycle selector here
+            TouchArea { clicked => { root.ytdlp-interval = Math.mod(root.ytdlp-interval + 1, 4); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            TextBtn { text: "Cancel"; clicked => { root.ytdlp-dismissed(); } }
+            TextBtn { text: "Confirm"; clicked => { root.ytdlp-confirmed(); } }
         }
     }
     Dialog {
