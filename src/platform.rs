@@ -1,0 +1,218 @@
+//! The few things that need the OS: where the native libs live, storage access, opening links and
+//! files, the clipboard, installing an APK.
+
+use std::path::{Path, PathBuf};
+
+pub fn mime_for(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "opus" | "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "apk" => "application/vnd.android.package-archive",
+        _ => "*/*",
+    }
+}
+
+#[cfg(target_os = "android")]
+mod imp {
+    use super::*;
+    use jni::objects::{JObject, JString, JValue};
+    use jni::{JNIEnv, JavaVM};
+
+    fn with_env<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) -> Option<R> {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+        let mut env = vm.attach_current_thread().ok()?;
+        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let r = f(&mut env, &activity);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        r.ok()
+    }
+
+    fn jstr<'a>(env: &mut JNIEnv<'a>, s: &str) -> jni::errors::Result<JObject<'a>> {
+        Ok(env.new_string(s)?.into())
+    }
+
+    fn rust_string(env: &mut JNIEnv, o: JObject) -> jni::errors::Result<String> {
+        Ok(env.get_string(&JString::from(o))?.into())
+    }
+
+    pub fn native_lib_dir() -> Option<PathBuf> {
+        with_env(|env, act| {
+            let info = env
+                .call_method(act, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;", &[])?
+                .l()?;
+            let dir = env.get_field(&info, "nativeLibraryDir", "Ljava/lang/String;")?.l()?;
+            Ok(PathBuf::from(rust_string(env, dir)?))
+        })
+    }
+
+    pub fn storage_ok() -> bool {
+        with_env(|env, _| {
+            env.call_static_method("android/os/Environment", "isExternalStorageManager", "()Z", &[])?.z()
+        })
+        .unwrap_or(false)
+    }
+
+    fn package_name(env: &mut JNIEnv, act: &JObject) -> jni::errors::Result<String> {
+        let p = env.call_method(act, "getPackageName", "()Ljava/lang/String;", &[])?.l()?;
+        rust_string(env, p)
+    }
+
+    fn parse_uri<'a>(env: &mut JNIEnv<'a>, s: &str) -> jni::errors::Result<JObject<'a>> {
+        let js = jstr(env, s)?;
+        env.call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&js)])?
+            .l()
+    }
+
+    fn start(env: &mut JNIEnv, act: &JObject, intent: &JObject, flags: i32) -> jni::errors::Result<()> {
+        env.call_method(intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(flags)])?;
+        env.call_method(act, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(intent)])?;
+        Ok(())
+    }
+
+    const NEW_TASK: i32 = 0x1000_0000;
+    const GRANT_READ: i32 = 0x1;
+
+    fn settings_intent(env: &mut JNIEnv, act: &JObject, action: &str) -> jni::errors::Result<()> {
+        let pkg = package_name(env, act)?;
+        let uri = parse_uri(env, &format!("package:{pkg}"))?;
+        let action = jstr(env, action)?;
+        let intent = env.new_object(
+            "android/content/Intent",
+            "(Ljava/lang/String;Landroid/net/Uri;)V",
+            &[JValue::Object(&action), JValue::Object(&uri)],
+        )?;
+        start(env, act, &intent, NEW_TASK)
+    }
+
+    pub fn request_storage() {
+        with_env(|env, act| settings_intent(env, act, "android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION"));
+    }
+
+    pub fn open_url(url: &str) {
+        with_env(|env, act| {
+            let uri = parse_uri(env, url)?;
+            let action = jstr(env, "android.intent.action.VIEW")?;
+            let intent = env.new_object(
+                "android/content/Intent",
+                "(Ljava/lang/String;Landroid/net/Uri;)V",
+                &[JValue::Object(&action), JValue::Object(&uri)],
+            )?;
+            start(env, act, &intent, NEW_TASK)
+        });
+    }
+
+    pub fn copy_text(text: &str) {
+        with_env(|env, act| {
+            let svc = jstr(env, "clipboard")?;
+            let cm = env
+                .call_method(act, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&svc)])?
+                .l()?;
+            let label = jstr(env, "Asena")?;
+            let body = jstr(env, text)?;
+            let clip = env
+                .call_static_method(
+                    "android/content/ClipData",
+                    "newPlainText",
+                    "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                    &[JValue::Object(&label), JValue::Object(&body)],
+                )?
+                .l()?;
+            env.call_method(&cm, "setPrimaryClip", "(Landroid/content/ClipData;)V", &[JValue::Object(&clip)])?;
+            Ok(())
+        });
+    }
+
+    fn view_file(env: &mut JNIEnv, act: &JObject, path: &Path) -> jni::errors::Result<()> {
+        let pkg = package_name(env, act)?;
+        let authority = jstr(env, &format!("{pkg}.fileprovider"))?;
+        let p = jstr(env, &path.to_string_lossy())?;
+        let file = env.new_object("java/io/File", "(Ljava/lang/String;)V", &[JValue::Object(&p)])?;
+        let uri = env
+            .call_static_method(
+                "androidx/core/content/FileProvider",
+                "getUriForFile",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
+                &[JValue::Object(act), JValue::Object(&authority), JValue::Object(&file)],
+            )?
+            .l()?;
+        let action = jstr(env, "android.intent.action.VIEW")?;
+        let mime = jstr(env, mime_for(path))?;
+        let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::Object(&action)])?;
+        env.call_method(
+            &intent,
+            "setDataAndType",
+            "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+            &[JValue::Object(&uri), JValue::Object(&mime)],
+        )?;
+        start(env, act, &intent, NEW_TASK | GRANT_READ)
+    }
+
+    pub fn open_file(path: &Path) -> Result<(), String> {
+        with_env(|env, act| view_file(env, act, path)).ok_or_else(|| "No app can open this file".to_string())
+    }
+
+    pub fn install_apk(path: &Path) -> Result<(), String> {
+        with_env(|env, act| {
+            let pm = env
+                .call_method(act, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?
+                .l()?;
+            if !env.call_method(&pm, "canRequestPackageInstalls", "()Z", &[])?.z()? {
+                settings_intent(env, act, "android.settings.MANAGE_UNKNOWN_APP_SOURCES")?;
+                return Ok(Err("Allow installs from Asena, then press Install again".to_string()));
+            }
+            view_file(env, act, path)?;
+            Ok(Ok(()))
+        })
+        .unwrap_or_else(|| Err("Could not reach the Android installer".into()))
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+mod imp {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    #[allow(dead_code)]
+    pub fn native_lib_dir() -> Option<PathBuf> {
+        None
+    }
+    pub fn storage_ok() -> bool {
+        true
+    }
+    pub fn request_storage() {}
+    pub fn open_url(url: &str) {
+        let _ = Command::new("xdg-open").arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    }
+    pub fn open_file(path: &Path) -> Result<(), String> {
+        Command::new("xdg-open")
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    pub fn copy_text(text: &str) {
+        use std::io::Write;
+        if let Ok(mut c) = Command::new("wl-copy").stdin(Stdio::piped()).spawn() {
+            if let Some(mut i) = c.stdin.take() {
+                let _ = i.write_all(text.as_bytes());
+            }
+        }
+    }
+    pub fn install_apk(path: &Path) -> Result<(), String> {
+        Err(format!("Installing is Android only. The file is at {}", path.display()))
+    }
+}
+
+pub use imp::*;

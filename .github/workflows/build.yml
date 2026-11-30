@@ -1,0 +1,126 @@
+name: Build
+
+# Every push and pull request runs the tests and builds the APKs (one per CPU architecture plus a
+# universal one). Actions -> "Release" -> Run workflow calls this same workflow with the version it
+# computed and publishes the result.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: "Release version (x.y.z) to build with; empty = dev build"
+        type: string
+        default: ""
+    secrets:
+      ASENA_KEYSTORE_BASE64:
+        required: false
+      ASENA_KEYSTORE_PASSWORD:
+        required: false
+      ASENA_KEY_ALIAS:
+        required: false
+      ASENA_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.event_name }}-${{ github.ref }}-${{ inputs.version }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'workflow_call' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: host
+      - name: Desktop build libraries (Slint links against them)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libgl1-mesa-dev
+      - name: Tests
+        run: cargo test --lib
+
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_INPUT: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          if [[ -n "$RELEASE_INPUT" ]]; then
+            echo "ASENA_VERSION=${RELEASE_INPUT#v}" >> "$GITHUB_ENV"
+          else
+            echo "ASENA_VERSION=0.1.0-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          fi
+          # Minutes since 2024-01-01: grows with time, so every newer APK installs over an older one.
+          echo "ASENA_VERSION_CODE=$(( ( $(date -u +%s) - 1704067200 ) / 60 ))" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build the native library (Rust + Slint)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o android/app/src/main/jniLibs build --release
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ASENA_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/asena.jks"
+            echo "ASENA_KEYSTORE=$RUNNER_TEMP/asena.jks" >> "$GITHUB_ENV"
+            echo "ASENA_KEYSTORE_PASSWORD=${{ secrets.ASENA_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "ASENA_KEY_ALIAS=${{ secrets.ASENA_KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "ASENA_KEY_PASSWORD=${{ secrets.ASENA_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key secret: building with the debug key. Such APKs cannot update a release build."
+          fi
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Build the APKs
+        run: gradle -p android --no-daemon assembleRelease
+
+      - name: Collect the APKs
+        run: |
+          mkdir -p dist
+          for f in android/app/build/outputs/apk/release/app-*-release.apk; do
+            abi=$(basename "$f" | sed -e 's/^app-//' -e 's/-release\.apk$//')
+            cp "$f" "dist/Asena-dlp-${abi}.apk"
+          done
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: dist/*.apk

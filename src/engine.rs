@@ -1,0 +1,886 @@
+//! The yt-dlp engine. On Android it runs the bundled CPython (from youtubedl-android's AAR, shipped
+//! as native libraries) with a yt-dlp zipapp that is downloaded from GitHub and kept up to date,
+//! which is what keeps extractors working when sites change. On desktop it uses `python3`.
+
+use crate::settings::Settings;
+use serde::Deserialize;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone)]
+pub struct Engine {
+    pub data: PathBuf,
+    /// Android's nativeLibraryDir (holds libpython.so, libffmpeg.so, ...).
+    pub native: Option<PathBuf>,
+}
+
+pub enum Ev {
+    Progress { pct: f32, speed: String, eta: String },
+    Stage(String),
+}
+
+/// What a running download exposes so the UI can stop it.
+#[derive(Default)]
+pub struct TaskCtl {
+    pub cancelled: AtomicBool,
+    pub child: Mutex<Option<Child>>,
+}
+
+impl TaskCtl {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Some(c) = self.child.lock().unwrap().as_mut() {
+            let _ = c.kill();
+        }
+    }
+}
+
+impl Engine {
+    pub fn ytdlp_file(&self) -> PathBuf {
+        self.data.join("yt-dlp")
+    }
+
+    fn version_file(&self) -> PathBuf {
+        self.data.join("yt-dlp.version")
+    }
+
+    fn python_usr(&self) -> PathBuf {
+        self.data.join("packages/python/usr")
+    }
+
+    /// Unpacks the bundled Python and ffmpeg runtimes once per app version (Android only).
+    pub fn prepare(&self) -> Result<(), String> {
+        let Some(native) = &self.native else { return Ok(()) };
+        let marker = self.data.join("packages/.version");
+        let want = crate::APP_VERSION;
+        if std::fs::read_to_string(&marker).map(|s| s == want).unwrap_or(false)
+            && self.python_usr().exists()
+        {
+            return Ok(());
+        }
+        let _ = std::fs::remove_dir_all(self.data.join("packages"));
+        for (zip, dest) in [("libpython.zip.so", "python"), ("libffmpeg.zip.so", "ffmpeg")] {
+            let src = native.join(zip);
+            if !src.exists() {
+                continue;
+            }
+            let file = std::fs::File::open(&src).map_err(|e| format!("{zip}: {e}"))?;
+            let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("{zip}: {e}"))?;
+            let target = self.data.join("packages").join(dest);
+            std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            archive.extract(&target).map_err(|e| format!("{zip}: {e}"))?;
+        }
+        std::fs::create_dir_all(self.data.join("tmp")).map_err(|e| e.to_string())?;
+        std::fs::write(&marker, want).map_err(|e| e.to_string())
+    }
+
+    pub fn has_ytdlp(&self) -> bool {
+        self.ytdlp_file().exists()
+    }
+
+    fn command(&self) -> Command {
+        let mut c;
+        if let Some(n) = &self.native {
+            c = Command::new(n.join("libpython.so"));
+            let py = self.python_usr();
+            let ff = self.data.join("packages/ffmpeg/usr/lib");
+            c.env(
+                "LD_LIBRARY_PATH",
+                format!("{}:{}", ff.display(), py.join("lib").display()),
+            )
+            .env("PYTHONHOME", &py)
+            .env("SSL_CERT_FILE", py.join("etc/tls/cert.pem"))
+            .env("TMPDIR", self.data.join("tmp"));
+        } else {
+            c = Command::new("python3");
+        }
+        c.arg(self.ytdlp_file())
+            .env("HOME", &self.data)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("PYTHONUNBUFFERED", "1")
+            .stdin(Stdio::null());
+        c.args(self.common_args());
+        c
+    }
+
+    fn common_args(&self) -> Vec<String> {
+        let mut a = vec![
+            "--cache-dir".to_string(),
+            self.data.join("cache").to_string_lossy().into_owned(),
+            "--no-colors".into(),
+        ];
+        if let Some(n) = &self.native {
+            a.push("--ffmpeg-location".into());
+            a.push(n.join("libffmpeg.so").to_string_lossy().into_owned());
+            let qjs = n.join("libqjs.so");
+            if qjs.exists() {
+                a.push("--js-runtimes".into());
+                a.push(format!("quickjs:{}", qjs.display()));
+            }
+        }
+        a
+    }
+
+    pub fn ytdlp_version(&self) -> Option<String> {
+        let out = self.command().arg("--version").output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    /// The release tag we installed, without starting Python.
+    pub fn installed_tag(&self) -> Option<String> {
+        std::fs::read_to_string(self.version_file()).ok().map(|s| s.trim().to_string())
+    }
+
+    /// The newest yt-dlp tag, read from the release page's redirect: the GitHub API is rate limited
+    /// (60 requests an hour per address), this is not.
+    pub fn latest_tag() -> Result<String, String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .user_agent("Asena-dlp")
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let resp = agent
+            .get("https://github.com/yt-dlp/yt-dlp/releases/latest")
+            .call()
+            .map_err(|e| e.to_string())?;
+        resp.headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|l| l.rsplit("/tag/").next())
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty() && !t.contains('/'))
+            .ok_or_else(|| "could not read the latest yt-dlp version".to_string())
+    }
+
+    /// Downloads the newest yt-dlp zipapp. Returns its tag.
+    pub fn install_latest(&self, progress: impl FnMut(f32)) -> Result<String, String> {
+        let tag = Self::latest_tag()?;
+        let url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp";
+        crate::update::download(url, &self.ytdlp_file(), progress)?;
+        std::fs::write(self.version_file(), &tag).map_err(|e| e.to_string())?;
+        Ok(tag)
+    }
+
+    /// Seal's `getPlaylistOrVideoInfo`.
+    pub fn probe(&self, url: &str, p: &Prefs) -> Result<Info, String> {
+        let mut a: Vec<String> = ["--flat-playlist", "--dump-single-json", "-R", "1", "--socket-timeout", "5"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        info_common(&mut a, p);
+        a.push("--".into());
+        a.push(url.into());
+        let out = self
+            .command()
+            .args(&a)
+            .output()
+            .map_err(|e| format!("could not start the engine: {e}"))?;
+        if !out.status.success() {
+            return Err(last_error(&String::from_utf8_lossy(&out.stderr)));
+        }
+        let v: VideoInfo = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+        let is_playlist = v.kind.as_deref() == Some("playlist");
+        Ok(Info {
+            title: v.title.clone(),
+            uploader: v.uploader.clone().or(v.channel.clone()).unwrap_or_default(),
+            duration: v.duration.map(|d| clock(d as u64)).unwrap_or_default(),
+            thumb_url: pick_thumbnail(&v),
+            is_playlist,
+            count: v.entries.as_ref().map(|e| e.len()).unwrap_or(0),
+            video: v,
+        })
+    }
+
+    /// Seal's `fetchVideoInfoFromUrl`: the full info of one video (id, extractor, vcodec...).
+    pub fn video_info(&self, url: &str, p: &Prefs) -> Result<VideoInfo, String> {
+        let mut a: Vec<String> = Vec::new();
+        info_common(&mut a, p);
+        auto_subs(&mut a, p);
+        add(&mut a, &["--dump-single-json", "-R", "1", "--no-playlist", "--socket-timeout", "5", "--"]);
+        a.push(url.into());
+        let out = self
+            .command()
+            .args(&a)
+            .output()
+            .map_err(|e| format!("could not start the engine: {e}"))?;
+        if !out.status.success() {
+            return Err(last_error(&String::from_utf8_lossy(&out.stderr)));
+        }
+        serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    }
+
+    /// Runs one task: Seal's custom command, or `fetchVideoInfoFromUrl` then `downloadVideo`.
+    pub fn download(&self, o: &DlOpts, ctl: &TaskCtl, mut on: impl FnMut(Ev)) -> Result<(), String> {
+        let p = &o.prefs;
+        let _ = std::fs::create_dir_all(&p.config_dir);
+        let _ = std::fs::create_dir_all(&p.temp_dir);
+        let args = if let Some(template) = &o.custom {
+            let cfg = format!("{}/command.conf", p.config_dir);
+            std::fs::write(&cfg, template).map_err(|e| e.to_string())?;
+            let urls: Vec<String> = o.url.split(|c| c == '\n' || c == ' ').filter(|s| !s.trim().is_empty()).map(String::from).collect();
+            build_custom_args(&urls, p, &cfg)
+        } else {
+            let info = self.video_info(&o.url, p)?;
+            let cfg = format!("{}/{}.conf", p.config_dir, info.id);
+            if p.crop_artwork {
+                std::fs::write(&cfg, CROP_ARTWORK_COMMAND).map_err(|e| e.to_string())?;
+            }
+            let dir = if p.extract_audio || info.vcodec.as_deref() == Some("none") { &p.audio_dir } else { &p.video_dir };
+            let dir = if p.private_directory { &p.private_dir } else { dir };
+            std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
+            build_download_args(o, &info, Some(&cfg))?
+        };
+        let mut cmd = self.command();
+        cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| format!("could not start the engine: {e}"))?;
+        let stdout = child.stdout.take().ok_or("no stdout")?;
+        let stderr = child.stderr.take().ok_or("no stderr")?;
+        *ctl.child.lock().unwrap() = Some(child);
+        if ctl.cancelled.load(Ordering::SeqCst) {
+            ctl.cancel();
+        }
+        let errors = Arc::new(Mutex::new(String::new()));
+        let sink = errors.clone();
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let mut s = sink.lock().unwrap();
+                s.push_str(&line);
+                s.push('\n');
+            }
+        });
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(ev) = parse_line(&line) {
+                on(ev);
+            }
+        }
+        let status = ctl.child.lock().unwrap().as_mut().map(|c| c.wait());
+        let _ = reader.join();
+        if ctl.cancelled.load(Ordering::SeqCst) {
+            return Err("Canceled".into());
+        }
+        match status {
+            Some(Ok(s)) if s.success() => Ok(()),
+            // Seal: a SponsorBlock outage does not fail the download
+            _ if p.sponsor_block && errors.lock().unwrap().contains("Unable to communicate with SponsorBlock API") => Ok(()),
+            _ => Err(last_error(&errors.lock().unwrap())),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Port of Seal's DownloadUtil.kt: DownloadPreferences, request building and the download flow.
+// ---------------------------------------------------------------------------------------------
+
+pub const OUTPUT_TEMPLATE_ID: &str = "%(title).200B [%(id)s].%(ext)s";
+const BASENAME: &str = "%(title).200B";
+const PLAYLIST_TITLE_SUBDIRECTORY_PREFIX: &str = "%(playlist)s/";
+const CROP_ARTWORK_COMMAND: &str =
+    "--ppa \"ffmpeg: -c:v mjpeg -vf crop=\\\"'if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'\\\"\"";
+
+/// Seal's `DownloadPreferences`, read from the settings (`createFromPreferences`).
+#[derive(Clone, Debug, Default)]
+pub struct Prefs {
+    pub extract_audio: bool,
+    pub create_thumbnail: bool,
+    pub download_playlist: bool,
+    pub subdirectory_extractor: bool,
+    pub subdirectory_playlist_title: bool,
+    pub command_directory: String,
+    pub download_subtitle: bool,
+    pub embed_subtitle: bool,
+    pub keep_subtitle: bool,
+    pub subtitle_language: String,
+    pub auto_subtitle: bool,
+    pub auto_translated_subtitles: bool,
+    /// 0 not specified, 1 ass, 2 srt, 3 vtt, 4 lrc
+    pub convert_subtitle: usize,
+    pub concurrent_fragments: u32,
+    pub sponsor_block: bool,
+    pub sponsor_block_category: String,
+    pub cookies: bool,
+    pub convert_audio: bool,
+    /// 0 mp3, 1 m4a
+    pub audio_convert_format: usize,
+    pub format_sorting: bool,
+    pub sorting_fields: String,
+    /// 0 not specified, 1 compatibility, 2 quality
+    pub video_format: usize,
+    /// 0 best, 1 2160p ... 6 360p, 7 lowest
+    pub video_resolution: usize,
+    pub rate_limit: bool,
+    pub max_download_rate: String,
+    pub private_directory: bool,
+    pub crop_artwork: bool,
+    pub embed_thumbnail: bool,
+    pub proxy: bool,
+    pub proxy_url: String,
+    pub output_template: String,
+    pub use_download_archive: bool,
+    pub embed_metadata: bool,
+    pub restrict_filenames: bool,
+    pub force_ipv4: bool,
+    pub merge_audio_stream: bool,
+    pub merge_to_mkv: bool,
+    // where things live
+    pub video_dir: String,
+    pub audio_dir: String,
+    pub private_dir: String,
+    pub cookies_file: String,
+    pub archive_file: String,
+    pub config_dir: String,
+    pub temp_dir: String,
+}
+
+impl Prefs {
+    pub fn from_settings(s: &Settings, data: &std::path::Path) -> Self {
+        use crate::settings::{AUDIO_CONVERT, SUB_CONVERT, VIDEO_FORMATS, VIDEO_QUALITY};
+        let download_subtitle = s.on("subtitle");
+        let embed_subtitle = s.on("embed_subtitle");
+        let mut template = s.get("output_template");
+        if template.trim().is_empty() {
+            template = OUTPUT_TEMPLATE_ID.into();
+        }
+        Prefs {
+            extract_audio: s.on("extract_audio"),
+            create_thumbnail: s.on("thumbnail"),
+            download_playlist: s.on("playlist"),
+            subdirectory_extractor: s.on("sub-directory"),
+            subdirectory_playlist_title: s.on("subdirectory_playlist_title"),
+            command_directory: s.dir("custom"),
+            download_subtitle,
+            embed_subtitle,
+            keep_subtitle: s.on("keep_subtitle"),
+            subtitle_language: s.get("sub_lang"),
+            auto_subtitle: s.on("auto_subtitle"),
+            auto_translated_subtitles: s.on("translated_subs"),
+            convert_subtitle: s.idx("convert_subtitle", SUB_CONVERT),
+            concurrent_fragments: s.get("concurrent").parse().unwrap_or(8),
+            sponsor_block: s.on("sponsorblock"),
+            sponsor_block_category: s.get("sponsorblock_categories"),
+            cookies: s.on("cookies") && !s.get("cookies_file").trim().is_empty(),
+            convert_audio: s.on("audio_convert"),
+            audio_convert_format: s.idx("audio_convert_format", AUDIO_CONVERT),
+            format_sorting: s.on("format_sorting"),
+            sorting_fields: s.get("sorting_fields"),
+            video_format: s.idx("video_format", VIDEO_FORMATS),
+            video_resolution: s.idx("video_quality", VIDEO_QUALITY),
+            rate_limit: s.on("rate_limit"),
+            max_download_rate: s.get("max_rate"),
+            private_directory: s.on("private_directory"),
+            crop_artwork: s.on("crop_artwork"),
+            embed_thumbnail: s.on("embed_thumbnail"),
+            proxy: s.on("proxy") && !s.get("proxy_url").trim().is_empty(),
+            proxy_url: s.get("proxy_url"),
+            output_template: template,
+            use_download_archive: s.on("download_archive"),
+            embed_metadata: s.on("embed_metadata"),
+            restrict_filenames: s.on("restrict_filenames"),
+            force_ipv4: s.on("force_ipv4"),
+            merge_audio_stream: s.on("multi_audio_stream"),
+            merge_to_mkv: (download_subtitle && embed_subtitle) || s.on("merge_to_mkv"),
+            video_dir: s.dir("video"),
+            audio_dir: s.dir("audio"),
+            private_dir: s.dir("private"),
+            cookies_file: s.get("cookies_file"),
+            archive_file: data.join("archive.txt").to_string_lossy().into_owned(),
+            config_dir: data.join("config").to_string_lossy().into_owned(),
+            temp_dir: data.join("tmp").to_string_lossy().into_owned(),
+        }
+    }
+}
+
+/// The parts of Seal's `VideoInfo` the download flow reads.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct VideoInfo {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub uploader: Option<String>,
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub duration: Option<f64>,
+    #[serde(default)]
+    pub extractor: Option<String>,
+    #[serde(default)]
+    pub extractor_key: Option<String>,
+    #[serde(default)]
+    pub vcodec: Option<String>,
+    #[serde(default)]
+    pub playlist: Option<String>,
+    #[serde(default)]
+    pub original_url: Option<String>,
+    #[serde(default)]
+    pub webpage_url: Option<String>,
+    #[serde(default)]
+    pub thumbnail: Option<String>,
+    #[serde(default)]
+    pub thumbnails: Option<Vec<serde_json::Value>>,
+    #[serde(default, rename = "_type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub entries: Option<Vec<serde_json::Value>>,
+}
+
+/// What the UI shows about a link (Seal's playlist-or-video info).
+#[derive(Clone, Debug, Default)]
+pub struct Info {
+    pub title: String,
+    pub uploader: String,
+    pub duration: String,
+    pub thumb_url: String,
+    pub is_playlist: bool,
+    pub count: usize,
+    pub video: VideoInfo,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DlOpts {
+    pub url: String,
+    pub prefs: Prefs,
+    /// Some(template) runs Seal's custom command task instead of a normal download.
+    pub custom: Option<String>,
+    pub playlist_url: String,
+    pub playlist_item: usize,
+    /// yt-dlp appends the final file path here once it is moved into place.
+    pub path_file: String,
+}
+
+fn connect(a: &str, b: &str) -> String {
+    match (a.is_empty(), b.is_empty()) {
+        (true, _) => b.to_string(),
+        (_, true) => a.to_string(),
+        _ => format!("{a},{b}"),
+    }
+}
+
+fn audio_format_sorter(_p: &Prefs) -> String {
+    // useCustomAudioPreset defaults to false and the page that sets it is commented out in Seal.
+    String::new()
+}
+
+fn video_format_sorter(p: &Prefs) -> String {
+    let format = match p.video_format {
+        1 => "proto,vcodec:h264,ext",
+        2 => "vcodec:vp9.2", // supportAv1HardwareDecoding is false here
+        _ => "",
+    };
+    let res = match p.video_resolution {
+        1 => "res:2160",
+        2 => "res:1440",
+        3 => "res:1080",
+        4 => "res:720",
+        5 => "res:480",
+        6 => "res:360",
+        7 => "+res",
+        _ => "",
+    };
+    if p.video_format == 1 {
+        connect(format, res)
+    } else {
+        connect(res, format)
+    }
+}
+
+pub fn format_sorter(p: &Prefs) -> String {
+    connect(&video_format_sorter(p), &audio_format_sorter(p))
+}
+
+fn apply_format_sorter(a: &mut Vec<String>, p: &Prefs, sorter: &str) {
+    if p.format_sorting && !p.sorting_fields.is_empty() {
+        add(a, &["-S", &p.sorting_fields]);
+    } else if !sorter.is_empty() {
+        add(a, &["-S", sorter]);
+    }
+}
+
+fn add(a: &mut Vec<String>, v: &[&str]) {
+    a.extend(v.iter().map(|x| x.to_string()));
+}
+
+fn convert_subs(a: &mut Vec<String>, p: &Prefs) {
+    if let Some(f) = ["", "ass", "srt", "vtt", "lrc"].get(p.convert_subtitle).filter(|f| !f.is_empty()) {
+        add(a, &["--convert-subs", f]);
+    }
+}
+
+fn auto_subs(a: &mut Vec<String>, p: &Prefs) {
+    if p.auto_subtitle {
+        add(a, &["--write-auto-subs"]);
+        if !p.auto_translated_subtitles {
+            add(a, &["--extractor-args", "youtube:skip=translated_subs"]);
+        }
+    }
+}
+
+fn enable_cookies(a: &mut Vec<String>, p: &Prefs) {
+    add(a, &["--cookies", &p.cookies_file]);
+}
+
+/// `addOptionsForVideoDownloads` (without format selection by id, which needs the format page).
+fn video_options(a: &mut Vec<String>, p: &Prefs) {
+    add(a, &["--add-metadata", "--no-embed-info-json"]);
+    apply_format_sorter(a, p, &format_sorter(p));
+    if p.download_subtitle {
+        auto_subs(a, p);
+        if !p.subtitle_language.is_empty() {
+            add(a, &["--sub-langs", &p.subtitle_language]);
+        }
+        if p.embed_subtitle {
+            add(a, &["--embed-subs"]);
+            if p.keep_subtitle {
+                add(a, &["--write-subs"]);
+            }
+        } else {
+            add(a, &["--write-subs"]);
+        }
+        convert_subs(a, p);
+    }
+    if p.merge_to_mkv {
+        add(a, &["--remux-video", "mkv", "--merge-output-format", "mkv"]);
+    }
+    if p.embed_thumbnail {
+        add(a, &["--embed-thumbnail"]);
+    }
+    add(a, &["--embed-chapters"]);
+}
+
+/// `addOptionsForAudioDownloads`.
+fn audio_options(a: &mut Vec<String>, p: &Prefs, playlist_url: &str, config: Option<&str>) {
+    add(a, &["-x"]);
+    if p.download_subtitle {
+        add(a, &["--write-subs"]);
+        auto_subs(a, p);
+        if !p.subtitle_language.is_empty() {
+            add(a, &["--sub-langs", &p.subtitle_language]);
+        }
+        convert_subs(a, p);
+    }
+    if p.convert_audio {
+        add(a, &["--audio-format", if p.audio_convert_format == 1 { "m4a" } else { "mp3" }]);
+    } else {
+        apply_format_sorter(a, p, &audio_format_sorter(p));
+    }
+    if p.embed_metadata {
+        add(a, &["--embed-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg"]);
+        if p.crop_artwork {
+            if let Some(cfg) = config {
+                add(a, &["--config", cfg]);
+            }
+        }
+    }
+    add(a, &["--parse-metadata", "%(release_year,upload_date)s:%(meta_date)s"]);
+    if !playlist_url.is_empty() {
+        add(a, &["--parse-metadata", "%(album,playlist,title)s:%(meta_album)s"]);
+        add(a, &["--parse-metadata", "%(track_number,playlist_index)d:%(meta_track)s"]);
+    } else {
+        add(a, &["--parse-metadata", "%(album,title)s:%(meta_album)s"]);
+    }
+}
+
+/// The options Seal puts on every info request (`fetchVideoInfoFromUrl` / `getPlaylistOrVideoInfo`).
+fn info_common(a: &mut Vec<String>, p: &Prefs) {
+    add(a, &["-o", BASENAME]);
+    if p.restrict_filenames {
+        add(a, &["--restrict-filenames"]);
+    }
+    if p.extract_audio {
+        add(a, &["-x"]);
+    }
+    apply_format_sorter(a, p, &format_sorter(p));
+    if p.cookies {
+        enable_cookies(a, p);
+    }
+    if p.proxy {
+        add(a, &["--proxy", &p.proxy_url]);
+    }
+    if p.force_ipv4 {
+        add(a, &["-4"]);
+    }
+}
+
+/// `executeCustomCommandTask`: the template goes through a config file.
+pub fn build_custom_args(urls: &[String], p: &Prefs, config_file: &str) -> Vec<String> {
+    let mut a = Vec::new();
+    if !p.command_directory.is_empty() {
+        add(&mut a, &["-P", &p.command_directory]);
+    }
+    add(&mut a, &["--newline"]);
+    if p.use_download_archive {
+        add(&mut a, &["--download-archive", &p.archive_file]);
+    }
+    if p.restrict_filenames {
+        add(&mut a, &["--restrict-filenames"]);
+    }
+    add(&mut a, &["--config-locations", config_file]);
+    if p.cookies {
+        enable_cookies(&mut a, p);
+    }
+    a.push("--".into());
+    a.extend(urls.iter().cloned());
+    a
+}
+
+/// `downloadVideo`. Errors are Seal's own (`download_archive_error`).
+pub fn build_download_args(o: &DlOpts, info: &VideoInfo, config_file: Option<&str>) -> Result<Vec<String>, String> {
+    let p = &o.prefs;
+    let mut a: Vec<String> = Vec::new();
+    let mut path = String::new();
+    let mut output = String::new();
+    add(&mut a, &["--no-mtime"]);
+    if p.cookies {
+        enable_cookies(&mut a, p);
+    }
+    if p.restrict_filenames {
+        add(&mut a, &["--restrict-filenames"]);
+    }
+    if p.proxy {
+        add(&mut a, &["--proxy", &p.proxy_url]);
+    }
+    if p.force_ipv4 {
+        add(&mut a, &["-4"]);
+    }
+    if p.use_download_archive {
+        let content = std::fs::read_to_string(&p.archive_file).unwrap_or_default();
+        let key = format!("{} {}", info.extractor.clone().unwrap_or_default(), info.id);
+        if content.contains(&key) {
+            return Err("The video is already in the download archive".into());
+        }
+        add(&mut a, &["--download-archive", &p.archive_file]);
+    }
+    if p.rate_limit && p.max_download_rate.parse::<u32>().map(|r| (1..=1_000_000).contains(&r)).unwrap_or(false) {
+        add(&mut a, &["-r", &format!("{}K", p.max_download_rate)]);
+    }
+    if o.playlist_item != 0 && p.download_playlist {
+        add(&mut a, &["--playlist-items", &o.playlist_item.to_string()]);
+        if p.subdirectory_playlist_title && info.playlist.as_deref().map(|s| !s.is_empty()).unwrap_or(false) {
+            output.push_str(PLAYLIST_TITLE_SUBDIRECTORY_PREFIX);
+        }
+    } else {
+        add(&mut a, &["--no-playlist"]);
+    }
+    if p.concurrent_fragments > 1 {
+        add(&mut a, &["--concurrent-fragments", &p.concurrent_fragments.to_string()]);
+    }
+    if p.extract_audio || info.vcodec.as_deref() == Some("none") {
+        path.push_str(if p.private_directory { &p.private_dir } else { &p.audio_dir });
+        audio_options(&mut a, p, &o.playlist_url, config_file);
+    } else {
+        path.push_str(if p.private_directory { &p.private_dir } else { &p.video_dir });
+        video_options(&mut a, p);
+    }
+    if p.sponsor_block {
+        add(&mut a, &["--sponsorblock-remove", &p.sponsor_block_category]);
+    }
+    if p.create_thumbnail {
+        add(&mut a, &["--write-thumbnail", "--convert-thumbnails", "png"]);
+    }
+    if p.subdirectory_extractor {
+        path.push('/');
+        path.push_str(info.extractor_key.as_deref().unwrap_or(""));
+    }
+    add(&mut a, &["-P", &path]);
+    add(&mut a, &["-P", &format!("temp:{}", p.temp_dir)]);
+    output.push_str(&p.output_template);
+    add(&mut a, &["-o", &output]);
+    add(&mut a, &["--newline", "--progress-template"]);
+    add(&mut a, &["download:ASD|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"]);
+    if !o.path_file.is_empty() {
+        add(&mut a, &["--print-to-file", "after_move:filepath", &o.path_file]);
+    }
+    a.push("--".into());
+    a.push(if o.playlist_url.is_empty() {
+        info.original_url.clone().or(info.webpage_url.clone()).unwrap_or_else(|| o.url.clone())
+    } else {
+        o.playlist_url.clone()
+    });
+    Ok(a)
+}
+
+fn pick_thumbnail(v: &VideoInfo) -> String {
+    v.thumbnails
+        .iter()
+        .flatten()
+        .filter_map(|t| t.get("url").and_then(|u| u.as_str()))
+        .filter(|u| {
+            let u = u.split('?').next().unwrap_or(u);
+            u.ends_with(".jpg") || u.ends_with(".jpeg") || u.ends_with(".png")
+        })
+        .last()
+        .map(String::from)
+        .or(v.thumbnail.clone().filter(|u| !u.contains(".webp")))
+        .unwrap_or_default()
+}
+
+fn clock(s: u64) -> String {
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+fn last_error(stderr: &str) -> String {
+    let line = stderr
+        .lines()
+        .rev()
+        .find(|l| l.starts_with("ERROR"))
+        .or_else(|| stderr.lines().rev().find(|l| !l.trim().is_empty()))
+        .unwrap_or("The engine stopped without a message");
+    line.trim_start_matches("ERROR: ").trim().to_string()
+}
+
+pub const PROGRESS_TAG: &str = "ASD|";
+
+pub fn parse_line(line: &str) -> Option<Ev> {
+    if let Some(rest) = line.strip_prefix(PROGRESS_TAG) {
+        let mut f = rest.split('|');
+        let pct = f.next()?.trim().trim_end_matches('%').parse::<f32>().ok()?;
+        let speed = f.next().unwrap_or("").trim().to_string();
+        let eta = f.next().unwrap_or("").trim().to_string();
+        return Some(Ev::Progress { pct: pct / 100.0, speed, eta });
+    }
+    // yt-dlp's own line, which is all a custom command prints: "[download]  12.3% of ~ 4MiB at 1MiB/s ETA 00:03"
+    if let Some(rest) = line.strip_prefix("[download]") {
+        if let Some(i) = rest.find('%') {
+            if let Ok(pct) = rest[..i].trim().parse::<f32>() {
+                let speed = rest.split(" at ").nth(1).and_then(|s| s.split(' ').next()).unwrap_or("").to_string();
+                let eta = rest.split("ETA ").nth(1).unwrap_or("").trim().to_string();
+                return Some(Ev::Progress { pct: pct / 100.0, speed, eta });
+            }
+        }
+        if let Some(rest) = rest.trim().strip_prefix("Downloading item ") {
+            return Some(Ev::Stage(format!("Item {rest}")));
+        }
+    }
+    for (tag, label) in [
+        ("[Merger]", "Merging"),
+        ("[ExtractAudio]", "Extracting audio"),
+        ("[EmbedThumbnail]", "Embedding thumbnail"),
+        ("[Metadata]", "Writing metadata"),
+        ("[EmbedSubtitle]", "Embedding subtitles"),
+        ("[SponsorBlock]", "Checking SponsorBlock"),
+        ("[ModifyChapters]", "Removing segments"),
+        ("[VideoRemuxer]", "Remuxing"),
+        ("[ThumbnailsConvertor]", "Converting thumbnail"),
+    ] {
+        if line.starts_with(tag) {
+            return Some(Ev::Stage(label.into()));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opts() -> (DlOpts, VideoInfo) {
+        let mut o = DlOpts { url: "https://example.com/v".into(), ..Default::default() };
+        o.prefs = Prefs::from_settings(&Settings::default(), std::path::Path::new("/tmp/asena-test"));
+        let v = VideoInfo { id: "abc".into(), extractor: Some("youtube".into()), extractor_key: Some("Youtube".into()), ..Default::default() };
+        (o, v)
+    }
+
+    fn has(a: &[String], pair: &[&str]) -> bool {
+        a.windows(pair.len()).any(|w| w.iter().zip(pair).all(|(x, y)| x == y))
+    }
+
+    #[test]
+    fn progress_line_parses() {
+        match parse_line("ASD| 12.5%|1.20MiB/s|00:31") {
+            Some(Ev::Progress { pct, speed, eta }) => {
+                assert!((pct - 0.125).abs() < 1e-6);
+                assert_eq!(speed, "1.20MiB/s");
+                assert_eq!(eta, "00:31");
+            }
+            _ => panic!("not a progress event"),
+        }
+        match parse_line("[download]  42.0% of ~ 4.00MiB at  1.00MiB/s ETA 00:03") {
+            Some(Ev::Progress { pct, .. }) => assert!((pct - 0.42).abs() < 1e-6),
+            _ => panic!("yt-dlp line not parsed"),
+        }
+        assert!(parse_line("[youtube] abc: Downloading webpage").is_none());
+    }
+
+    #[test]
+    fn video_download_matches_seal() {
+        let (mut o, v) = opts();
+        o.prefs.video_resolution = 4; // 720p
+        let a = build_download_args(&o, &v, None).unwrap();
+        // default: prefer quality -> "res:720,vcodec:vp9.2"
+        assert!(has(&a, &["-S", "res:720,vcodec:vp9.2"]));
+        assert!(has(&a, &["--add-metadata", "--no-embed-info-json"]));
+        assert!(a.contains(&"--embed-chapters".into()));
+        assert!(a.contains(&"--no-playlist".into()));
+        assert!(has(&a, &["--concurrent-fragments", "8"]));
+        assert!(has(&a, &["-o", OUTPUT_TEMPLATE_ID]));
+        assert!(has(&a, &["-P", &o.prefs.video_dir]));
+        assert_eq!(a.last().unwrap(), "https://example.com/v");
+    }
+
+    #[test]
+    fn compatibility_sorter_puts_codec_first() {
+        let (mut o, _) = opts();
+        o.prefs.video_format = 1;
+        o.prefs.video_resolution = 3;
+        assert_eq!(format_sorter(&o.prefs), "proto,vcodec:h264,ext,res:1080");
+    }
+
+    #[test]
+    fn audio_download_matches_seal() {
+        let (mut o, v) = opts();
+        o.prefs.extract_audio = true;
+        o.prefs.convert_audio = true;
+        o.prefs.audio_convert_format = 1;
+        o.playlist_item = 3;
+        o.prefs.download_playlist = true;
+        let a = build_download_args(&o, &v, None).unwrap();
+        assert!(a.contains(&"-x".into()));
+        assert!(has(&a, &["--audio-format", "m4a"]));
+        assert!(has(&a, &["--playlist-items", "3"]));
+        assert!(has(&a, &["--parse-metadata", "%(album,title)s:%(meta_album)s"]));
+        assert!(has(&a, &["-P", &o.prefs.audio_dir]));
+    }
+
+    #[test]
+    fn custom_command_uses_a_config_file() {
+        let (mut o, _) = opts();
+        o.prefs.command_directory = "/x".into();
+        let a = build_custom_args(&["https://a".into(), "https://b".into()], &o.prefs, "/tmp/c.conf");
+        assert!(has(&a, &["-P", "/x"]));
+        assert!(has(&a, &["--config-locations", "/tmp/c.conf"]));
+        assert_eq!(&a[a.len() - 2..], ["https://a", "https://b"]);
+    }
+
+    #[test]
+    fn rate_limit_and_archive() {
+        let (mut o, v) = opts();
+        o.prefs.rate_limit = true;
+        o.prefs.max_download_rate = "500".into();
+        o.prefs.use_download_archive = true;
+        let dir = std::env::temp_dir().join("asena-archive-test");
+        let _ = std::fs::create_dir_all(&dir);
+        o.prefs.archive_file = dir.join("a.txt").to_string_lossy().into_owned();
+        std::fs::write(&o.prefs.archive_file, "").unwrap();
+        let a = build_download_args(&o, &v, None).unwrap();
+        assert!(has(&a, &["-r", "500K"]));
+        std::fs::write(&o.prefs.archive_file, "youtube abc\n").unwrap();
+        assert!(build_download_args(&o, &v, None).is_err());
+    }
+
+    #[test]
+    fn error_line_is_picked() {
+        let e = last_error("WARNING: x\nERROR: [youtube] abc: Video unavailable\n");
+        assert_eq!(e, "[youtube] abc: Video unavailable");
+    }
+}

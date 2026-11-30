@@ -1,0 +1,1171 @@
+//! Wires the Slint UI to the engine, the settings and the updater.
+
+use crate::engine::{self, DlOpts, Engine, Ev, Info, Prefs, TaskCtl};
+use crate::settings::{self, template_has, template_toggle, Kind, Settings, Template, DEFS};
+use crate::{platform, update, App, PrefItem, ShortcutItem, TaskItem, TemplateItem, Theme, APP_VERSION};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+const RUNNING: i32 = 0;
+const DONE: i32 = 1;
+const FAILED: i32 = 2;
+const CANCELED: i32 = 3;
+
+/// (group, label, flag): rows of the template editor. A tick means the template has the flag.
+const SHORTCUTS: &[(&str, &str, &str)] = &[
+    ("Metadata", "Embed metadata", "--embed-metadata"),
+    ("Metadata", "Embed thumbnail", "--embed-thumbnail"),
+    ("Metadata", "Do not set the file's modified time", "--no-mtime"),
+    ("Metadata", "Save the thumbnail as a file", "--write-thumbnail"),
+    ("Metadata", "Convert thumbnails to JPG", "--convert-thumbnails jpg"),
+    ("Format", "Extract audio", "-x"),
+    ("Format", "Remux video to MKV", "--remux-video mkv"),
+    ("Format", "Prefer smaller files", "-S +size"),
+    ("Format", "Prefer H.264 and AAC", "-S vcodec:h264,res,acodec:m4a"),
+    ("Format", "16 fragment threads", "-N 16"),
+    ("Subtitles", "Embed subtitles", "--embed-subs"),
+    ("Subtitles", "English and original language", "--sub-langs en.*,.*orig"),
+    ("SponsorBlock", "Remove sponsor segments", "--sponsorblock-remove default"),
+    ("Compatibility", "Skip unavailable videos", "--compat-options no-youtube-unavailable-videos"),
+];
+
+const AUDIO_NONE: &str = "Not specified (default)";
+const AUDIO_CHOICES: &[&str] = &["Not specified (default)", "MP3", "M4A"];
+
+const SETTINGS_PAGES: &[(&str, &str, &str)] = &[
+    ("general", "General", "Yt-dlp version, notification, playlist"),
+    ("directory", "Download directory", "Select where to store videos and audio files"),
+    ("format", "Format", "File format, video quality, subtitles"),
+    ("network", "Network", "Rate limit, downloader, cookies"),
+    ("templates", "Custom command", "Run yt-dlp command with custom template"),
+    ("look", "Look & feel", "Dark theme, languages"),
+    ("interaction", "Interface & interaction", "Configure before download"),
+    ("trouble", "Troubleshooting", "Fix common errors and check for known issues"),
+    ("about", "About", "Version, feedback, auto update"),
+];
+
+fn page_title(id: &str) -> &'static str {
+    match id {
+        "settings" => "Settings",
+        "general" => "General",
+        "directory" => "Download directory",
+        "format" => "Format",
+        "subtitle" => "Subtitle",
+        "network" => "Network",
+        "interaction" => "Interface & interaction",
+        "look" => "Look & feel",
+        "about" => "About",
+        "trouble" => "Troubleshooting",
+        _ => "Settings",
+    }
+}
+
+#[derive(Clone)]
+enum Pending {
+    None,
+    Pref(String, String),
+    Sheet(String),
+}
+
+#[derive(Clone, Default)]
+struct Meta {
+    url: String,
+    title: String,
+    uploader: String,
+}
+
+struct Shared {
+    engine: Engine,
+    data: PathBuf,
+    settings: Mutex<Settings>,
+    ctls: Mutex<HashMap<i32, Arc<TaskCtl>>>,
+    opts: Mutex<HashMap<i32, DlOpts>>,
+    meta: Mutex<HashMap<i32, Meta>>,
+    files: Mutex<HashMap<i32, String>>,
+    next_id: AtomicI32,
+    probe_gen: AtomicU32,
+    last_info: Mutex<Option<Info>>,
+    apk: Mutex<Option<PathBuf>>,
+    nav: Mutex<Vec<String>>,
+    pending: Mutex<Pending>,
+    editing: Mutex<Option<u32>>,
+    ytdlp_version: Mutex<String>,
+    ytdlp_status: Mutex<String>,
+    app_status: Mutex<String>,
+}
+
+impl Shared {
+    fn save(&self) {
+        self.settings.lock().unwrap().save(&self.data);
+    }
+}
+
+type Sh = Arc<Shared>;
+
+fn ui_do(ui: &Weak<App>, f: impl FnOnce(&App) + Send + 'static) {
+    let _ = ui.upgrade_in_event_loop(move |ui| f(&ui));
+}
+
+fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    ModelRc::from(Rc::new(VecModel::from(v)))
+}
+
+fn with_task(ui: &App, id: i32, f: impl FnOnce(&mut TaskItem)) {
+    let m = ui.get_tasks();
+    for i in 0..m.row_count() {
+        if let Some(mut t) = m.row_data(i) {
+            if t.id == id {
+                f(&mut t);
+                m.set_row_data(i, t);
+                return;
+            }
+        }
+    }
+}
+
+fn toast(ui: &App, msg: &str) {
+    ui.set_toast(msg.into());
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_secs(4), move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_toast("".into());
+        }
+    });
+}
+
+// ---------------------------------------------------------------- preference pages
+
+/// Seal's own icon for a preference row (Material icons, taken from its source).
+fn pref_icon(page: &str, key: &str) -> Option<&'static str> {
+    if page == "settings" {
+        return Some(match key {
+            "general" => "round_settings_applications",
+            "directory" => "round_folder",
+            "format" => "round_video_file",
+            "network" => "round_signal_wifi_4_bar",
+            "templates" => "round_terminal",
+            "look" => "round_palette",
+            "interaction" => "round_view_comfy",
+            "trouble" => "round_bug_report",
+            _ => "round_info",
+        });
+    }
+    Some(match key {
+        "ytdlp_update" | "auto_update" | "check_update" => "outlined_update",
+        "configure" => "outlined_settings",
+        "thumbnail" => "outlined_image",
+        "disable_preview" => "outlined_visibility_off",
+        "playlist" => "outlined_playlist_add_check",
+        "download_archive" => "outlined_archive",
+        "sponsorblock" | "sponsorblock_categories" => "outlined_money_off",
+        "extract_audio" => "outlined_music_note",
+        "audio_convert_format" => "outlined_audio_file",
+        "audio_quality" | "video_quality" => "outlined_high_quality",
+        "audio_convert" => "outlined_sync",
+        "embed_metadata" => "outlined_art_track",
+        "crop_artwork" => "outlined_crop",
+        "video_format" => "outlined_video_file",
+        "embed_thumbnail" => "outlined_photo",
+        "merge_to_mkv" => "outlined_movie",
+        "subtitle_page" | "subtitle" | "embed_subtitle" | "keep_subtitle" => "outlined_subtitles",
+        "format_sorting" | "sorting_fields" => "outlined_sort",
+        "multi_audio_stream" => "outlined_spatial_audio_off",
+        "video_dir" => "outlined_video_library",
+        "audio_dir" => "outlined_library_music",
+        "custom_dir" => "outlined_snippet_folder",
+        "sub-directory" | "subdirectory_playlist_title" => "outlined_tab_unselected",
+        "private_directory" => "outlined_folder_special",
+        "output_template" => "outlined_edit",
+        "restrict_filenames" => "outlined_spellcheck",
+        "clear_temp" => "outlined_folder_delete",
+        "rate_limit" | "max_rate" => "outlined_speed",
+        "proxy" | "proxy_url" => "outlined_vpn_key",
+        "concurrent" => "outlined_offline_bolt",
+        "force_ipv4" => "outlined_settings_ethernet",
+        "cookies" | "cookies_file" => "outlined_cookie",
+        "readme" => "outlined_description",
+        "release" => "outlined_new_releases",
+        "issue" => "outlined_contact_support",
+        "version" => "outlined_info",
+        "dark_theme" => "outlined_dark_mode",
+        "download_type_init" => "outlined_done_all",
+        "download_archive" | "clear_archive" => "outlined_archive",
+        "language" => "outlined_translate",
+        "sub_lang" => "outlined_translate",
+        "auto_subtitle" | "translated_subs" | "convert_subtitle" => "outlined_subtitles",
+        _ => return None,
+    })
+}
+
+fn load_icon(name: &str) -> Option<Image> {
+    crate::icons::icon_bytes(name).and_then(|b| Image::load_from_svg_data(b).ok())
+}
+
+fn pref(key: &str, kind: i32, title: &str, desc: &str, on: bool, value: &str) -> PrefItem {
+    PrefItem { key: key.into(), kind, title: title.into(), desc: desc.into(), on, value: value.into(), icon: Image::default(), has_icon: false }
+}
+
+fn pref_on(page: &str, mut p: PrefItem) -> PrefItem {
+    if let Some(img) = pref_icon(page, &p.key).and_then(load_icon) {
+        p.icon = img;
+        p.has_icon = true;
+    }
+    p
+}
+
+fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
+    let st = sh.settings.lock().unwrap();
+    if page == "settings" {
+        return SETTINGS_PAGES.iter().map(|(k, t, d)| pref_on("settings", pref(k, 7, t, d, false, ""))).collect();
+    }
+    let mut out = Vec::new();
+    for d in DEFS.iter().filter(|d| d.page == page) {
+        let item = match d.kind {
+            Kind::Header => pref(d.key, 0, d.title, "", false, ""),
+            Kind::Switch => pref(d.key, 1, d.title, d.desc, st.on(d.key), ""),
+            Kind::Text => {
+                let value = match d.key {
+                    "video_dir" => st.dir("video"),
+                    "audio_dir" => st.dir("audio"),
+                    "custom_dir" => st.dir("custom"),
+                    k => st.get(k),
+                };
+                pref(d.key, 2, d.title, d.desc, false, &value)
+            }
+            Kind::Choice(_) => pref(d.key, 3, d.title, d.desc, false, &st.get(d.key)),
+            Kind::Nav => pref(d.key, 4, d.title, d.desc, false, ""),
+            Kind::Action => {
+                let value = match d.key {
+                    "ytdlp_update" => {
+                        let s = sh.ytdlp_status.lock().unwrap().clone();
+                        if s.is_empty() { sh.ytdlp_version.lock().unwrap().clone() } else { s }
+                    }
+                    "check_update" => sh.app_status.lock().unwrap().clone(),
+                    _ => String::new(),
+                };
+                pref(d.key, 5, d.title, d.desc, false, &value)
+            }
+            Kind::Note => pref(d.key, 6, d.title, d.desc, false, ""),
+        };
+        out.push(pref_on(page, item));
+        if page == "about" && d.key == "h_about" {
+            out.push(pref_on(page, pref("version", 5, "Version", "", false, APP_VERSION)));
+        }
+    }
+    out
+}
+
+fn show_page(ui: &App, sh: &Shared) {
+    let top = sh.nav.lock().unwrap().last().cloned().unwrap_or_else(|| "home".into());
+    match top.as_str() {
+        "home" => ui.set_page(0),
+        "templates" => {
+            refresh_templates(ui, sh);
+            ui.set_page(2);
+        }
+        "template-edit" => ui.set_page(3),
+        id => {
+            ui.set_prefs_title(page_title(id).into());
+            ui.set_prefs(model(pref_items(sh, id)));
+            ui.set_page(1);
+        }
+    }
+}
+
+fn refresh_prefs(ui: &App, sh: &Shared) {
+    if ui.get_page() == 1 {
+        show_page(ui, sh);
+    }
+}
+
+fn push_page(ui: &App, sh: &Shared, id: &str) {
+    sh.nav.lock().unwrap().push(id.to_string());
+    show_page(ui, sh);
+}
+
+fn refresh_templates(ui: &App, sh: &Shared) {
+    let st = sh.settings.lock().unwrap();
+    let rows: Vec<TemplateItem> = st
+        .templates
+        .iter()
+        .map(|t| TemplateItem {
+            id: t.id as i32,
+            name: t.name.clone().into(),
+            preview: t.template.lines().collect::<Vec<_>>().join("  ").into(),
+            selected: t.id == st.selected_template,
+        })
+        .collect();
+    ui.set_use_custom(st.use_custom_command);
+    ui.set_templates(model(rows));
+}
+
+fn shortcut_rows(template: &str) -> ModelRc<ShortcutItem> {
+    let mut rows = Vec::new();
+    let mut group = "";
+    for (g, label, flag) in SHORTCUTS {
+        if *g != group {
+            group = g;
+            rows.push(ShortcutItem { label: "".into(), flag: "".into(), group: (*g).into(), header: true, on: false });
+        }
+        rows.push(ShortcutItem {
+            label: (*label).into(),
+            flag: (*flag).into(),
+            group: (*g).into(),
+            header: false,
+            on: template_has(template, flag),
+        });
+    }
+    model(rows)
+}
+
+// ---------------------------------------------------------------- start
+
+pub fn run(data: PathBuf, native: Option<PathBuf>) {
+    let _ = std::fs::create_dir_all(&data);
+    let settings = Settings::load(&data);
+    let sh: Sh = Arc::new(Shared {
+        engine: Engine { data: data.clone(), native },
+        data,
+        settings: Mutex::new(settings.clone()),
+        ctls: Mutex::new(HashMap::new()),
+        opts: Mutex::new(HashMap::new()),
+        meta: Mutex::new(HashMap::new()),
+        files: Mutex::new(HashMap::new()),
+        next_id: AtomicI32::new(1),
+        probe_gen: AtomicU32::new(0),
+        last_info: Mutex::new(None),
+        apk: Mutex::new(None),
+        nav: Mutex::new(vec!["home".into()]),
+        pending: Mutex::new(Pending::None),
+        editing: Mutex::new(None),
+        ytdlp_version: Mutex::new("…".into()),
+        ytdlp_status: Mutex::new(String::new()),
+        app_status: Mutex::new(String::new()),
+    });
+
+    let ui = App::new().expect("window");
+    ui.global::<Theme>().set_dark(settings.get("dark_theme") != "Off");
+    ui.set_tasks(model::<TaskItem>(vec![]));
+    ui.set_templates(model::<TemplateItem>(vec![]));
+
+    wire_navigation(&ui, &sh);
+    wire_sheet(&ui, &sh);
+    wire_tasks(&ui, &sh);
+    wire_prefs(&ui, &sh);
+    wire_templates(&ui, &sh);
+    wire_updates(&ui, &sh);
+
+    #[cfg(debug_assertions)]
+    preview(&ui, &sh);
+
+    let (weak, s2) = (ui.as_weak(), sh.clone());
+    std::thread::spawn(move || bootstrap(weak, s2));
+    ui.run().expect("event loop");
+    sh.save();
+}
+
+#[cfg(debug_assertions)]
+fn preview(ui: &App, sh: &Sh) {
+    match std::env::var("ASENA_PREVIEW").as_deref() {
+        Ok("sheet") => {
+            ui.set_info_title("Sample video title that is quite long and wraps onto a second line".into());
+            ui.set_info_detail("3:42 · Some Channel".into());
+            ui.set_opt_video_format("MP4".into());
+            ui.set_opt_video_quality("Best".into());
+            ui.set_opt_audio_format("M4A".into());
+            ui.set_sheet_open(true);
+        }
+        Ok("update") => {
+            ui.set_update_state(2);
+            ui.set_update_version("0.2.0".into());
+            ui.set_update_notes("fix: downloads keep going".into());
+            ui.set_update_popup(true);
+        }
+        Ok(p) if p.starts_with("page:") => {
+            let mut n = sh.nav.lock().unwrap();
+            for id in p[5..].split('/') {
+                n.push(id.to_string());
+            }
+            drop(n);
+            show_page(ui, sh);
+        }
+        Ok("tasks") => {
+            let rows = vec![
+                TaskItem { id: 1, title: "Sample running download".into(), uploader: "Some Channel".into(), duration: "3:42".into(), detail: "Downloading · 42.0% · 2.1MiB/s · ETA 00:12".into(), progress: 0.42, state: RUNNING, thumb: Image::default(), has_thumb: false },
+                TaskItem { id: 2, title: "Finished one".into(), uploader: "Other".into(), duration: "10:01".into(), detail: "Finished".into(), progress: 1.0, state: DONE, thumb: Image::default(), has_thumb: false },
+                TaskItem { id: 3, title: "Failed one".into(), uploader: "".into(), duration: "".into(), detail: "Video unavailable".into(), progress: 0.1, state: FAILED, thumb: Image::default(), has_thumb: false },
+            ];
+            ui.set_tasks(model(rows));
+        }
+        _ => {}
+    }
+}
+
+fn wire_navigation(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_open_page(move |id| push_page(&weak.unwrap(), &s, &id));
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_go_back(move || {
+        let ui = weak.unwrap();
+        {
+            let mut n = s.nav.lock().unwrap();
+            if n.len() > 1 {
+                n.pop();
+            }
+        }
+        s.save();
+        show_page(&ui, &s);
+    });
+    ui.on_docs(|| platform::open_url("https://github.com/yt-dlp/yt-dlp#usage-and-options"));
+}
+
+// ---------------------------------------------------------------- download sheet
+
+fn fetch_thumb(sh: &Shared, url: &str) -> Option<PathBuf> {
+    if url.is_empty() {
+        return None;
+    }
+    let name = url.bytes().fold(5381u64, |h, b| h.wrapping_mul(33) ^ b as u64);
+    let path = sh.data.join("thumbs").join(format!("{name:x}.jpg"));
+    if path.exists() || update::download(url, &path, |_| {}).is_ok() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+fn wire_sheet(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_open_sheet(move |url| {
+        let url = url.trim().to_string();
+        if url.is_empty() {
+            return;
+        }
+        let ui = weak.unwrap();
+        {
+            let st = s.settings.lock().unwrap();
+            ui.set_opt_audio(st.on("extract_audio"));
+            ui.set_opt_playlist(st.on("playlist"));
+            ui.set_opt_subs(st.on("subtitle"));
+            ui.set_opt_thumb(st.on("thumbnail"));
+            ui.set_opt_sponsor(st.on("sponsorblock"));
+            ui.set_opt_custom(st.use_custom_command);
+            ui.set_opt_video_format(st.get("video_format").into());
+            ui.set_opt_video_quality(st.get("video_quality").into());
+            ui.set_opt_audio_format(if st.on("audio_convert") { st.get("audio_convert_format") } else { AUDIO_NONE.to_string() }.into());
+        }
+        refresh_templates(&ui, &s);
+        if !s.settings.lock().unwrap().on("configure") {
+            begin_download(&ui, &s, &url, None);
+            return;
+        }
+        ui.set_sheet_loading(true);
+        ui.set_sheet_error("".into());
+        ui.set_info_title("".into());
+        ui.set_info_detail("".into());
+        ui.set_info_has_thumb(false);
+        ui.set_sheet_open(true);
+        let gen = s.probe_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let (weak, s) = (ui.as_weak(), s.clone());
+        std::thread::spawn(move || {
+            let prefs = Prefs::from_settings(&s.settings.lock().unwrap(), &s.data);
+            let res = s.engine.probe(&url, &prefs);
+            if s.probe_gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            let thumb = res.as_ref().ok().and_then(|i| fetch_thumb(&s, &i.thumb_url));
+            if let Ok(info) = &res {
+                *s.last_info.lock().unwrap() = Some(info.clone());
+            }
+            ui_do(&weak, move |ui| {
+                ui.set_sheet_loading(false);
+                match res {
+                    Ok(info) => {
+                        ui.set_info_title(info.title.clone().into());
+                        let mut parts = vec![];
+                        if info.is_playlist {
+                            parts.push(format!("Playlist · {} items", info.count));
+                            ui.set_opt_playlist(true);
+                        } else if !info.duration.is_empty() {
+                            parts.push(info.duration.clone());
+                        }
+                        if !info.uploader.is_empty() {
+                            parts.push(info.uploader.clone());
+                        }
+                        ui.set_info_detail(parts.join(" · ").into());
+                        if let Some(img) = thumb.and_then(|p| Image::load_from_path(&p).ok()) {
+                            ui.set_info_thumb(img);
+                            ui.set_info_has_thumb(true);
+                        }
+                    }
+                    Err(e) => ui.set_sheet_error(e.into()),
+                }
+            });
+        });
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_close_sheet(move || {
+        s.probe_gen.fetch_add(1, Ordering::SeqCst);
+        weak.unwrap().set_sheet_open(false);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_pick_option(move |key| {
+        let ui = weak.unwrap();
+        let key = key.to_string();
+        let (title, opts, cur): (&str, &[&str], _) = match key.as_str() {
+            "video_format" => ("Preferred video format", settings::VIDEO_FORMATS, ui.get_opt_video_format()),
+            "video_quality" => ("Video quality", settings::VIDEO_QUALITY, ui.get_opt_video_quality()),
+            _ => ("Audio format", AUDIO_CHOICES, ui.get_opt_audio_format()),
+        };
+        *s.pending.lock().unwrap() = Pending::Sheet(key);
+        open_choice(&ui, title, opts, &cur);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_start_download(move || {
+        let ui = weak.unwrap();
+        let info = s.last_info.lock().unwrap().clone();
+        let url = ui.get_url().trim().to_string();
+        ui.set_sheet_open(false);
+        begin_download(&ui, &s, &url, info);
+    });
+}
+
+fn open_choice(ui: &App, title: &str, options: &[&str], current: &str) {
+    ui.set_choice_title(title.into());
+    ui.set_choice_options(model(options.iter().map(|o| SharedString::from(*o)).collect()));
+    ui.set_choice_index(options.iter().position(|o| o.eq_ignore_ascii_case(current)).map(|i| i as i32).unwrap_or(-1));
+    ui.set_choice_open(true);
+}
+
+// ---------------------------------------------------------------- tasks
+
+fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>) {
+    if !platform::storage_ok() {
+        platform::request_storage();
+        ui.set_sheet_open(false);
+        toast(ui, "Allow \"All files access\" for Asena, then download again.");
+        return;
+    }
+    let st = sh.settings.lock().unwrap().clone();
+    // Seal: the configure dialog edits the DownloadPreferences of this one download.
+    let mut prefs = Prefs::from_settings(&st, &sh.data);
+    prefs.extract_audio = ui.get_opt_audio();
+    prefs.download_playlist = ui.get_opt_playlist();
+    prefs.download_subtitle = ui.get_opt_subs();
+    prefs.embed_subtitle = ui.get_opt_subs();
+    prefs.merge_to_mkv = ui.get_opt_subs() || st.on("merge_to_mkv");
+    prefs.create_thumbnail = ui.get_opt_thumb();
+    prefs.sponsor_block = ui.get_opt_sponsor();
+    let pos = |list: &[&str], v: SharedString| list.iter().position(|o| *o == v.as_str()).unwrap_or(0);
+    prefs.video_format = pos(settings::VIDEO_FORMATS, ui.get_opt_video_format());
+    prefs.video_resolution = pos(settings::VIDEO_QUALITY, ui.get_opt_video_quality());
+    match ui.get_opt_audio_format().as_str() {
+        "MP3" => {
+            prefs.convert_audio = true;
+            prefs.audio_convert_format = 0;
+        }
+        "M4A" => {
+            prefs.convert_audio = true;
+            prefs.audio_convert_format = 1;
+        }
+        _ => prefs.convert_audio = false,
+    }
+    let custom = ui.get_opt_custom().then(|| st.selected().map(|t| t.template.clone())).flatten();
+    let _ = std::fs::create_dir_all(sh.data.join("tmp"));
+
+    // Seal downloads a playlist as one task per item (`playlistItem`), a link otherwise.
+    let is_playlist = info.as_ref().map(|i| i.is_playlist).unwrap_or(false);
+    let jobs: Vec<usize> = match (&custom, prefs.download_playlist && is_playlist) {
+        (None, true) => (1..=info.as_ref().map(|i| i.count).unwrap_or(1).max(1)).collect(),
+        _ => vec![0],
+    };
+    let count = jobs.len();
+    let thumb = info.as_ref().and_then(|i| fetch_thumb(sh, &i.thumb_url)).and_then(|p| Image::load_from_path(&p).ok());
+    let m = ui.get_tasks();
+    let vm = m.as_any().downcast_ref::<VecModel<TaskItem>>().expect("task model");
+    for item in jobs.into_iter().rev() {
+        let id = sh.next_id.fetch_add(1, Ordering::SeqCst);
+        let opts = DlOpts {
+            url: url.to_string(),
+            prefs: prefs.clone(),
+            custom: custom.clone(),
+            playlist_url: if item > 0 { url.to_string() } else { String::new() },
+            playlist_item: item,
+            path_file: sh.data.join("tmp").join(format!("task-{id}.txt")).to_string_lossy().into_owned(),
+        };
+        let _ = std::fs::remove_file(&opts.path_file);
+        sh.opts.lock().unwrap().insert(id, opts);
+        let base = info.as_ref().map(|i| i.title.clone()).unwrap_or_default();
+        let title = match (item, base.is_empty()) {
+            (0, true) => url.to_string(),
+            (0, false) => base,
+            (n, _) => format!("{base} · {n}/{count}"),
+        };
+        let uploader = info.as_ref().map(|i| i.uploader.clone()).unwrap_or_default();
+        sh.meta.lock().unwrap().insert(id, Meta { url: url.to_string(), title: if item == 0 { title.clone() } else { String::new() }, uploader: uploader.clone() });
+        vm.insert(
+            0,
+            TaskItem {
+                id,
+                title: title.into(),
+                uploader: uploader.into(),
+                duration: if item == 0 { info.as_ref().map(|i| i.duration.clone()).unwrap_or_default() } else { String::new() }.into(),
+                detail: "Starting…".into(),
+                progress: 0.0,
+                state: RUNNING,
+                has_thumb: thumb.is_some(),
+                thumb: thumb.clone().unwrap_or_default(),
+            },
+        );
+        spawn_download(sh, ui.as_weak(), id);
+    }
+    ui.set_url("".into());
+    ui.set_toast("".into());
+}
+
+fn spawn_download(sh: &Sh, weak: Weak<App>, id: i32) {
+    let Some(opts) = sh.opts.lock().unwrap().get(&id).cloned() else { return };
+    let ctl = Arc::new(TaskCtl::default());
+    sh.ctls.lock().unwrap().insert(id, ctl.clone());
+    let sh = sh.clone();
+    std::thread::spawn(move || {
+        // A task started without the sheet has no title yet: read the link first.
+        let needs_info = sh.meta.lock().unwrap().get(&id).map(|m| m.title.is_empty()).unwrap_or(false);
+        if needs_info {
+            if let Ok(info) = sh.engine.probe(&opts.url, &opts.prefs) {
+                let thumb = fetch_thumb(&sh, &info.thumb_url);
+                if let Some(m) = sh.meta.lock().unwrap().get_mut(&id) {
+                    m.title = info.title.clone();
+                    m.uploader = info.uploader.clone();
+                }
+                ui_do(&weak, move |ui| {
+                    with_task(ui, id, |t| {
+                        t.title = info.title.into();
+                        t.uploader = info.uploader.into();
+                        t.duration = info.duration.into();
+                        if let Some(img) = thumb.and_then(|p| Image::load_from_path(&p).ok()) {
+                            t.thumb = img;
+                            t.has_thumb = true;
+                        }
+                    })
+                });
+            }
+        }
+        let mut stage = String::from("Downloading");
+        let mut last = -1.0f32;
+        let w = weak.clone();
+        let result = sh.engine.download(&opts, &ctl, |ev| match ev {
+            Ev::Stage(s) => {
+                stage = s.clone();
+                ui_do(&w, move |ui| with_task(ui, id, |t| t.detail = s.into()));
+            }
+            Ev::Progress { pct, speed, eta } => {
+                if (pct - last).abs() < 0.004 && pct < 1.0 {
+                    return;
+                }
+                last = pct;
+                let detail = format!("{stage} · {:.1}% · {speed} · ETA {eta}", pct * 100.0);
+                ui_do(&w, move |ui| {
+                    with_task(ui, id, |t| {
+                        t.progress = pct;
+                        t.detail = detail.into();
+                    })
+                });
+            }
+        });
+        sh.ctls.lock().unwrap().remove(&id);
+        if let Ok(text) = std::fs::read_to_string(&opts.path_file) {
+            if let Some(p) = text.lines().last() {
+                sh.files.lock().unwrap().insert(id, p.to_string());
+            }
+        }
+        let canceled = ctl.cancelled.load(Ordering::SeqCst);
+        ui_do(&weak, move |ui| {
+            with_task(ui, id, |t| match &result {
+                Ok(()) => {
+                    t.state = DONE;
+                    t.progress = 1.0;
+                    t.detail = "Finished".into();
+                }
+                Err(_) if canceled => {
+                    t.state = CANCELED;
+                    t.detail = "Canceled".into();
+                }
+                Err(e) => {
+                    t.state = FAILED;
+                    t.detail = e.clone().into();
+                }
+            })
+        });
+    });
+}
+
+fn wire_tasks(ui: &App, sh: &Sh) {
+    let (weak, _s) = (ui.as_weak(), sh.clone());
+    ui.on_task_menu(move |id| {
+        let ui = weak.unwrap();
+        if id < 0 {
+            ui.set_menu_task(-1);
+            return;
+        }
+        let m = ui.get_tasks();
+        if let Some(t) = (0..m.row_count()).filter_map(|i| m.row_data(i)).find(|t| t.id == id) {
+            ui.set_menu_title(t.title);
+            ui.set_menu_state(t.state);
+            ui.set_menu_task(id);
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_task_action(move |id, action| {
+        let ui = weak.unwrap();
+        ui.set_menu_task(-1);
+        let meta = s.meta.lock().unwrap().get(&id).cloned().unwrap_or_default();
+        match action {
+            0 => {
+                if let Some(c) = s.ctls.lock().unwrap().get(&id) {
+                    c.cancel();
+                }
+            }
+            1 => {
+                with_task(&ui, id, |t| {
+                    t.state = RUNNING;
+                    t.progress = 0.0;
+                    t.detail = "Starting…".into();
+                });
+                spawn_download(&s, ui.as_weak(), id);
+            }
+            2 => {
+                let file = s.files.lock().unwrap().get(&id).cloned();
+                match file.map(|f| platform::open_file(std::path::Path::new(&f))) {
+                    Some(Ok(())) => {}
+                    Some(Err(e)) => toast(&ui, &e),
+                    None => toast(&ui, "File unavailable"),
+                }
+            }
+            3 => {
+                platform::copy_text(&meta.url);
+                toast(&ui, "Link copied");
+            }
+            4 => platform::open_url(&meta.url),
+            _ => {
+                if let Some(c) = s.ctls.lock().unwrap().get(&id) {
+                    c.cancel();
+                }
+                let m = ui.get_tasks();
+                if let Some(vm) = m.as_any().downcast_ref::<VecModel<TaskItem>>() {
+                    if let Some(i) = (0..vm.row_count()).find(|&i| vm.row_data(i).map(|t| t.id == id).unwrap_or(false)) {
+                        vm.remove(i);
+                    }
+                }
+                s.opts.lock().unwrap().remove(&id);
+                s.meta.lock().unwrap().remove(&id);
+            }
+        }
+    });
+}
+
+// ---------------------------------------------------------------- preferences
+
+fn wire_prefs(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_pref_clicked(move |key| {
+        let ui = weak.unwrap();
+        let key = key.to_string();
+        let page = s.nav.lock().unwrap().last().cloned().unwrap_or_default();
+        if page == "settings" {
+            push_page(&ui, &s, &key);
+            return;
+        }
+        let Some(d) = settings::def(&page, &key) else { return };
+        match d.kind {
+            Kind::Switch => {
+                let v = s.settings.lock().unwrap().toggle(&key);
+                s.save();
+                refresh_prefs(&ui, &s);
+            }
+            Kind::Choice(opts) => {
+                *s.pending.lock().unwrap() = Pending::Pref(page.clone(), key.clone());
+                let cur = s.settings.lock().unwrap().get(&key);
+                open_choice(&ui, d.title, opts, &cur);
+            }
+            Kind::Text => {
+                *s.pending.lock().unwrap() = Pending::Pref(page.clone(), key.clone());
+                ui.set_text_title(d.title.into());
+                ui.set_text_hint(text_hint(&key).into());
+                let cur = match key.as_str() {
+                    "video_dir" | "audio_dir" | "custom_dir" => s.settings.lock().unwrap().get(&key),
+                    _ => s.settings.lock().unwrap().get(&key),
+                };
+                ui.set_text_value(cur.into());
+                ui.set_text_open(true);
+            }
+            Kind::Nav => push_page(&ui, &s, &key),
+            Kind::Action => run_action(&ui, &s, &key),
+            _ => {}
+        }
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_choice_picked(move |i| {
+        let ui = weak.unwrap();
+        ui.set_choice_open(false);
+        let pending = std::mem::replace(&mut *s.pending.lock().unwrap(), Pending::None);
+        let pick = |page: &str, key: &str| -> Option<String> {
+            let d = settings::def(page, key)?;
+            match d.kind {
+                Kind::Choice(o) => o.get(i as usize).map(|v| v.to_string()),
+                _ => None,
+            }
+        };
+        match pending {
+            Pending::Pref(page, key) => {
+                if let Some(v) = pick(&page, &key) {
+                    if key == "dark_theme" {
+                        ui.global::<Theme>().set_dark(v != "Off");
+                    }
+                    s.settings.lock().unwrap().set(&key, v);
+                    s.save();
+                    refresh_prefs(&ui, &s);
+                }
+            }
+            Pending::Sheet(key) => {
+                let list: &[&str] = match key.as_str() {
+                    "video_format" => settings::VIDEO_FORMATS,
+                    "video_quality" => settings::VIDEO_QUALITY,
+                    _ => AUDIO_CHOICES,
+                };
+                if let Some(v) = list.get(i as usize) {
+                    match key.as_str() {
+                        "video_format" => ui.set_opt_video_format((*v).into()),
+                        "video_quality" => ui.set_opt_video_quality((*v).into()),
+                        _ => ui.set_opt_audio_format((*v).into()),
+                    }
+                }
+            }
+            Pending::None => {}
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_choice_dismissed(move || weak.unwrap().set_choice_open(false));
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_text_accepted(move |v| {
+        let ui = weak.unwrap();
+        ui.set_text_open(false);
+        if let Pending::Pref(_, key) = std::mem::replace(&mut *s.pending.lock().unwrap(), Pending::None) {
+            s.settings.lock().unwrap().set(&key, v.trim().to_string());
+            s.save();
+            refresh_prefs(&ui, &s);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_text_dismissed(move || weak.unwrap().set_text_open(false));
+}
+
+fn text_hint(key: &str) -> &'static str {
+    match key {
+        "rate_limit" | "max_rate" => "For example 500K or 4M. Empty means no limit.",
+        "proxy" | "proxy_url" => "For example socks5://127.0.0.1:1080",
+        "cookies" | "cookies_file" => "Path of a Netscape formatted cookies file",
+        "output_template" => "yt-dlp output template, for example %(title).200B.%(ext)s",
+        "format_sorting" | "sorting_fields" => "yt-dlp -S sort fields, for example res:1080,ext:mp4",
+        "sub_lang" => "Comma separated, for example en.*,tr.*",
+        "video_dir" | "audio_dir" | "custom_dir" => "Empty uses the default folder. Folders outside Download/ and Documents/ are not supported.",
+        _ => "",
+    }
+}
+
+fn run_action(ui: &App, sh: &Sh, key: &str) {
+    match key {
+        "ytdlp_update" => {
+            *sh.ytdlp_status.lock().unwrap() = "Looking for the newest yt-dlp…".into();
+            refresh_prefs(ui, sh);
+            let (weak, s) = (ui.as_weak(), sh.clone());
+            std::thread::spawn(move || {
+                let (w, s2) = (weak.clone(), s.clone());
+                let res = s.engine.install_latest(move |p| {
+                    *s2.ytdlp_status.lock().unwrap() = format!("Downloading yt-dlp · {:.0}%", p * 100.0);
+                    let s3 = s2.clone();
+                    ui_do(&w, move |ui| refresh_prefs(ui, &s3));
+                });
+                let ver = s.engine.ytdlp_version();
+                *s.ytdlp_status.lock().unwrap() = match &res {
+                    Ok(_) => "Using the latest version of yt-dlp".into(),
+                    Err(e) => format!("Could not install the latest yt-dlp version: {e}"),
+                };
+                if let Some(v) = ver {
+                    *s.ytdlp_version.lock().unwrap() = v;
+                }
+                let s3 = s.clone();
+                ui_do(&weak, move |ui| refresh_prefs(ui, &s3));
+            });
+        }
+        "clear_temp" => {
+            let mut n = 0;
+            for dir in ["tmp", "cache", "thumbs"] {
+                if let Ok(rd) = std::fs::read_dir(sh.data.join(dir)) {
+                    for e in rd.flatten() {
+                        if std::fs::remove_file(e.path()).is_ok() {
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            toast(ui, &format!("Deleted {n} temporary file(s)"));
+        }
+        "readme" => platform::open_url(&format!("https://github.com/{}", update::REPO)),
+        "release" => platform::open_url(&format!("https://github.com/{}/releases/latest", update::REPO)),
+        "issue" => platform::open_url(&format!("https://github.com/{}/issues", update::REPO)),
+        "check_update" => {
+            *sh.app_status.lock().unwrap() = "Checking…".into();
+            refresh_prefs(ui, sh);
+            let (weak, s) = (ui.as_weak(), sh.clone());
+            std::thread::spawn(move || check_app_update(weak, s, false));
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------- command templates
+
+fn wire_templates(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_toggle_custom(move || {
+        let ui = weak.unwrap();
+        {
+            let mut st = s.settings.lock().unwrap();
+            st.use_custom_command = !st.use_custom_command;
+        }
+        s.save();
+        refresh_templates(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_select_template(move |id| {
+        let ui = weak.unwrap();
+        s.settings.lock().unwrap().selected_template = id as u32;
+        s.save();
+        refresh_templates(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_edit_template(move |id| open_editor(&weak.unwrap(), &s, id as u32));
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_new_template(move || {
+        let ui = weak.unwrap();
+        let id = {
+            let mut st = s.settings.lock().unwrap();
+            let id = st.next_template_id.max(1);
+            st.next_template_id = id + 1;
+            st.templates.push(Template { id, name: "New template".into(), template: String::new() });
+            id
+        };
+        s.save();
+        ui.set_sheet_open(false);
+        open_editor(&ui, &s, id);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_save_template(move || {
+        let ui = weak.unwrap();
+        if let Some(id) = *s.editing.lock().unwrap() {
+            let mut st = s.settings.lock().unwrap();
+            if let Some(t) = st.templates.iter_mut().find(|t| t.id == id) {
+                t.name = ui.get_tpl_name().trim().to_string();
+                t.template = ui.get_tpl_text().to_string();
+            }
+        }
+        s.save();
+        leave_editor(&ui, &s);
+    });
+
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_delete_template(move || {
+        let ui = weak.unwrap();
+        if let Some(id) = *s.editing.lock().unwrap() {
+            let mut st = s.settings.lock().unwrap();
+            st.templates.retain(|t| t.id != id);
+            if st.selected_template == id {
+                st.selected_template = st.templates.first().map(|t| t.id).unwrap_or(0);
+            }
+        }
+        s.save();
+        leave_editor(&ui, &s);
+    });
+
+    let weak = ui.as_weak();
+    ui.on_template_edited(move || {
+        let ui = weak.unwrap();
+        let t = ui.get_tpl_text();
+        let m = ui.get_shortcuts();
+        for i in 0..m.row_count() {
+            if let Some(mut r) = m.row_data(i) {
+                let on = !r.header && template_has(&t, &r.flag);
+                if !r.header && on != r.on {
+                    r.on = on;
+                    m.set_row_data(i, r);
+                }
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_toggle_shortcut(move |i| {
+        let ui = weak.unwrap();
+        if let Some(r) = ui.get_shortcuts().row_data(i as usize) {
+            if !r.header {
+                ui.set_tpl_text(template_toggle(&ui.get_tpl_text(), &r.flag).into());
+            }
+        }
+    });
+}
+
+fn open_editor(ui: &App, sh: &Sh, id: u32) {
+    let t = sh.settings.lock().unwrap().templates.iter().find(|t| t.id == id).cloned();
+    let Some(t) = t else { return };
+    *sh.editing.lock().unwrap() = Some(id);
+    ui.set_tpl_name(t.name.into());
+    ui.set_tpl_text(t.template.clone().into());
+    ui.set_shortcuts(shortcut_rows(&t.template));
+    push_page(ui, sh, "template-edit");
+}
+
+fn leave_editor(ui: &App, sh: &Sh) {
+    *sh.editing.lock().unwrap() = None;
+    let mut n = sh.nav.lock().unwrap();
+    if n.last().map(|s| s == "template-edit").unwrap_or(false) {
+        n.pop();
+    }
+    // from the sheet there is no templates page below: go home
+    if n.len() == 1 {
+        drop(n);
+        ui.set_page(0);
+        ui.set_sheet_open(true);
+        refresh_templates(ui, sh);
+        return;
+    }
+    drop(n);
+    show_page(ui, sh);
+}
+
+// ---------------------------------------------------------------- app updates
+
+fn wire_updates(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_install_update(move || {
+        let ui = weak.unwrap();
+        let apk = s.apk.lock().unwrap().clone();
+        let msg = match apk.map(|p| platform::install_apk(&p)) {
+            Some(Ok(())) => "The installer is open. Asena restarts when it finishes.".to_string(),
+            Some(Err(e)) => e,
+            None => "No downloaded update to install".to_string(),
+        };
+        toast(&ui, &msg);
+    });
+}
+
+/// Looks for a newer release and, if there is one, downloads it in the background.
+fn check_app_update(weak: Weak<App>, sh: Sh, silent: bool) {
+    let set = |sh: &Sh, weak: &Weak<App>, msg: String| {
+        *sh.app_status.lock().unwrap() = msg;
+        let s = sh.clone();
+        ui_do(weak, move |ui| refresh_prefs(ui, &s));
+    };
+    let rel = match update::check(APP_VERSION) {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            if !silent {
+                set(&sh, &weak, "You are on the latest version".into());
+            }
+            return;
+        }
+        Err(e) => {
+            if !silent {
+                set(&sh, &weak, format!("Could not check: {e}"));
+            }
+            return;
+        }
+    };
+    let (version, notes) = (rel.version.clone(), rel.notes.clone());
+    ui_do(&weak, move |ui| {
+        ui.set_update_version(version.into());
+        ui.set_update_notes(notes.into());
+        ui.set_update_progress(0.0);
+        ui.set_update_state(1);
+    });
+    set(&sh, &weak, format!("Downloading {}…", rel.version));
+    let dir = sh.data.join("updates");
+    let _ = std::fs::remove_dir_all(&dir);
+    let dest = dir.join(&rel.asset_name);
+    let w = weak.clone();
+    let res = update::download(&rel.asset_url, &dest, move |p| ui_do(&w, move |ui| ui.set_update_progress(p)));
+    match res {
+        Ok(()) => {
+            *sh.apk.lock().unwrap() = Some(dest);
+            ui_do(&weak, |ui| {
+                ui.set_update_state(2);
+                ui.set_update_popup(true);
+            });
+            set(&sh, &weak, format!("{} is ready to install", rel.version));
+        }
+        Err(e) => {
+            ui_do(&weak, |ui| ui.set_update_state(0));
+            set(&sh, &weak, format!("Update download failed: {e}"));
+        }
+    }
+}
+
+/// First start: unpack the runtimes, make sure yt-dlp is there and fresh, then look for app updates.
+fn bootstrap(weak: Weak<App>, sh: Sh) {
+    let status = |s: &str| {
+        let s = SharedString::from(s);
+        ui_do(&weak, move |ui| ui.set_engine_status(s));
+    };
+    status("Preparing the engine…");
+    if let Err(e) = sh.engine.prepare() {
+        status(&format!("Engine setup failed: {e}"));
+        return;
+    }
+    if !sh.engine.has_ytdlp() {
+        status("Downloading yt-dlp…");
+        let w = weak.clone();
+        let res = sh.engine.install_latest(move |p| {
+            ui_do(&w, move |ui| ui.set_engine_status(format!("Downloading yt-dlp · {:.0}%", p * 100.0).into()));
+        });
+        if let Err(e) = res {
+            status(&format!("Could not download yt-dlp: {e}. Check the connection and restart."));
+            return;
+        }
+    }
+    match sh.engine.ytdlp_version() {
+        Some(v) => {
+            *sh.ytdlp_version.lock().unwrap() = v;
+            ui_do(&weak, |ui| ui.set_engine_ready(true));
+        }
+        None => {
+            status("The engine would not start. On desktop this needs python3 on PATH.");
+            return;
+        }
+    }
+    // Sites change all the time; stay on the newest yt-dlp without being asked.
+    if let (Ok(latest), Some(have)) = (Engine::latest_tag(), sh.engine.installed_tag()) {
+        if latest != have && sh.engine.install_latest(|_| {}).is_ok() {
+            if let Some(v) = sh.engine.ytdlp_version() {
+                *sh.ytdlp_version.lock().unwrap() = v;
+            }
+        }
+    }
+    if sh.settings.lock().unwrap().on("auto_update") {
+        check_app_update(weak, sh, true);
+    }
+    let _ = engine::PROGRESS_TAG;
+}

@@ -1,0 +1,43 @@
+[package]
+name = "asena-dlp"
+version = "0.1.0"
+edition = "2021"
+description = "Asena-dlp: a Rust yt-dlp downloader for Android and desktop"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "asena_dlp"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "asena-dlp"
+path = "src/main.rs"
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", features = ["json"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+shlex = "1"
+dirs = "6"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "renderer-femtovg"] }
+jni = "0.21"
+ndk-context = "0.1"
+android_logger = "0.14"
+log = "0.4"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

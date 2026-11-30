@@ -1,0 +1,234 @@
+import { Theme, PrefItem } from "theme.slint";
+
+export component Icon inherits Image {
+    in property <color> tint: Theme.text;
+    colorize: tint;
+    image-fit: contain;
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> source;
+    in property <color> tint: Theme.text;
+    in property <bool> dot: false;
+    callback clicked();
+    width: 44px;
+    height: 44px;
+    border-radius: Theme.r;
+    background: ta.pressed ? Theme.surface-hi : transparent;
+    Icon { source: root.source; tint: root.tint; width: 22px; height: 22px; }
+    if root.dot: Rectangle {
+        x: parent.width - 15px;
+        y: 9px;
+        width: 8px;
+        height: 8px;
+        background: Theme.accent;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    min-height: 46px;
+    border-radius: Theme.r;
+    border-width: primary ? 0px : 1px;
+    border-color: Theme.border;
+    background: !enabled ? Theme.surface : primary ? (ta.pressed ? Theme.accent-dim : Theme.accent) : (ta.pressed ? Theme.surface-hi : transparent);
+    Text {
+        text: root.text;
+        color: !root.enabled ? Theme.muted : root.primary ? Theme.on-accent : Theme.text;
+        font-size: 15px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { if (root.enabled) { root.clicked(); } } }
+}
+
+export component Label inherits Text {
+    color: Theme.accent;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+export component Section inherits Rectangle {
+    in property <string> text;
+    height: 40px;
+    Text {
+        text: root.text;
+        color: Theme.accent;
+        font-size: 14px;
+        font-weight: 500;
+        horizontal-alignment: left;
+        width: parent.width;
+        vertical-alignment: bottom;
+        height: parent.height - 6px;
+    }
+}
+
+export component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> multiline: false;
+    in property <bool> mono: false;
+    out property <bool> focused: ti.has-focus;
+    callback accepted();
+    public function paste() { ti.focus(); ti.paste(); }
+    public function focus-input() { ti.focus(); }
+    min-height: 46px;
+    border-radius: Theme.r;
+    border-width: 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.border;
+    background: Theme.surface;
+    VerticalLayout {
+        padding: 13px;
+        ti := TextInput {
+            text <=> root.text;
+            color: Theme.text;
+            font-size: 15px;
+            font-family: root.mono ? "monospace" : "";
+            single-line: !root.multiline;
+            wrap: root.multiline ? word-wrap : no-wrap;
+            selection-background-color: Theme.accent-dim;
+            selection-foreground-color: Theme.on-accent;
+            accepted => { root.accepted(); }
+        }
+    }
+    if root.text == "" && !root.multiline: Text {
+        x: 13px;
+        text: root.placeholder;
+        color: Theme.muted;
+        font-size: 15px;
+        vertical-alignment: center;
+        height: parent.height;
+    }
+}
+
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    width: 52px;
+    height: 30px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: on ? Theme.accent : Theme.border;
+    background: on ? Theme.accent : Theme.surface-hi;
+    Rectangle {
+        x: root.on ? parent.width - self.width - 4px : 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        border-radius: 3px;
+        background: root.on ? Theme.on-accent : Theme.muted;
+        animate x { duration: 120ms; }
+    }
+}
+
+export component Tile inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> on;
+    callback toggled();
+    min-height: 46px;
+    border-radius: Theme.r;
+    border-width: 1px;
+    border-color: on ? Theme.accent : Theme.border;
+    background: on ? Theme.accent-bg : (ta.pressed ? Theme.surface-hi : Theme.surface);
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 11px;
+        spacing: 6px;
+        Text {
+            text: root.text;
+            color: root.on ? Theme.accent : Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Icon { source: @image-url("icons/m/outlined_check.svg"); tint: Theme.accent; visible: root.on; width: 16px; }
+    }
+    ta := TouchArea { clicked => { root.on = !root.on; root.toggled(); } }
+}
+
+export component ValueRow inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    callback clicked();
+    min-height: 52px;
+    background: ta.pressed ? Theme.surface-hi : transparent;
+    border-radius: Theme.r;
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 10px;
+        Text { text: root.title; color: Theme.text; font-size: 15px; vertical-alignment: center; }
+        Text { text: root.value; color: Theme.muted; font-size: 14px; vertical-alignment: center; horizontal-alignment: right; overflow: elide; }
+        Icon { source: @image-url("icons/m/outlined_expand_more.svg"); tint: Theme.muted; width: 16px; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Modal inherits Rectangle {
+    in property <bool> open;
+    callback dismissed();
+    background: #000000;
+    opacity: open ? 0.55 : 0;
+    visible: open || self.opacity > 0;
+    animate opacity { duration: 180ms; }
+    TouchArea { enabled: root.open; clicked => { root.dismissed(); } }
+}
+
+export component PrefRow inherits Rectangle {
+    in property <PrefItem> item;
+    callback clicked();
+    background: ta.pressed && item.kind != 0 && item.kind != 6 ? Theme.surface-hi : transparent;
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: item.kind == 0 ? 20px : item.kind == 7 ? 20px : 12px;
+        padding-bottom: item.kind == 0 ? 8px : item.kind == 7 ? 20px : 12px;
+        if item.kind == 0: Text { text: item.title; color: Theme.accent; font-size: 14px; font-weight: 500; }
+        if item.kind == 6: Text { text: item.desc; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+        if item.kind != 0 && item.kind != 6: HorizontalLayout {
+            spacing: 16px;
+            if item.has-icon: Icon {
+                width: 24px;
+                height: 24px;
+                y: (parent.height - self.height) / 2;
+                source: item.icon;
+                tint: item.kind == 7 ? Theme.accent : Theme.muted;
+            }
+            if !item.has-icon && item.kind != 7: Rectangle { width: 0px; }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text { text: item.title; color: Theme.text; font-size: item.kind == 7 ? 22px : 16px; font-weight: item.kind == 7 ? 400 : 500; wrap: word-wrap; overflow: elide; }
+                if item.desc != "": Text { text: item.desc; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+                if item.value != "" && item.kind != 1 && item.kind != 7: Text { text: item.value; color: Theme.accent; font-size: 14px; overflow: elide; }
+            }
+            if item.kind == 1: Switch { on: item.on; y: (parent.height - self.height) / 2; }
+        }
+    }
+    ta := TouchArea { enabled: item.kind != 0 && item.kind != 6; clicked => { root.clicked(); } }
+}
+
+/// Seal's LargeTopAppBar: a back button, then the title in large type.
+export component LargeBar inherits Rectangle {
+    in property <string> title;
+    in property <bool> back: true;
+    callback back-clicked();
+    height: 56px + 64px;
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 6px;
+            height: 56px;
+            if root.back: IconButton { source: @image-url("icons/m/filled_arrow_back.svg"); clicked => { root.back-clicked(); } }
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            height: 64px;
+            Text { text: root.title; font-size: 30px; color: Theme.text; vertical-alignment: center; overflow: elide; }
+        }
+    }
+}

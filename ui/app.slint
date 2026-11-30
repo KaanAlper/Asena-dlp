@@ -1,0 +1,644 @@
+import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem } from "theme.slint";
+import { Icon, IconButton, Btn, Label, Section, Field, Switch, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
+export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem }
+
+component TaskCard inherits Rectangle {
+    in property <TaskItem> task;
+    callback tapped();
+    background: ta.pressed ? Theme.surface-hi : Theme.surface;
+    border-radius: Theme.r;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 112px;
+                height: 63px;
+                background: Theme.surface-hi;
+                border-radius: 4px;
+                clip: true;
+                if task.has-thumb: Image { source: task.thumb; width: parent.width; height: parent.height; image-fit: cover; }
+                if !task.has-thumb: Icon { source: @image-url("icons/m/round_play_arrow.svg"); tint: Theme.muted; width: 24px; height: 24px; }
+                if task.duration != "": Rectangle {
+                    x: parent.width - self.width - 4px;
+                    y: parent.height - self.height - 4px;
+                    width: dur.preferred-width + 10px;
+                    height: 18px;
+                    background: #000000b0;
+                    border-radius: 3px;
+                    dur := Text { text: task.duration; color: #ffffff; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                }
+            }
+            VerticalLayout {
+                spacing: 3px;
+                alignment: center;
+                Text { text: task.title; color: Theme.text; font-size: 15px; font-weight: 600; wrap: word-wrap; max-height: 40px; overflow: elide; }
+                if task.uploader != "": Text { text: task.uploader; color: Theme.muted; font-size: 12px; overflow: elide; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: task.detail;
+                color: task.state == 2 ? Theme.danger : task.state == 1 ? Theme.ok : Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+        if task.state == 0 || task.state == 3 || task.state == 2: Rectangle {
+            height: 3px;
+            background: Theme.border;
+            Rectangle {
+                x: 0px;
+                width: parent.width * task.progress;
+                background: task.state == 2 ? Theme.danger : Theme.accent;
+            }
+        }
+    }
+    ta := TouchArea { clicked => { root.tapped(); } }
+}
+
+component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> danger: false;
+    callback clicked();
+    height: 52px;
+    background: ta.pressed ? Theme.surface-hi : transparent;
+    Text {
+        x: 20px;
+        text: root.text;
+        color: root.danger ? Theme.danger : Theme.text;
+        font-size: 16px;
+        vertical-alignment: center;
+        height: parent.height;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Dialog inherits Rectangle {
+    in property <bool> open;
+    in property <string> title;
+    callback dismissed();
+    Modal { open: root.open; dismissed => { root.dismissed(); } }
+    Rectangle {
+        visible: root.open;
+        x: 24px;
+        width: parent.width - 48px;
+        height: min(box.preferred-height, parent.height - 80px);
+        y: (parent.height - self.height) / 2;
+        background: Theme.surface;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea { }
+        box := VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+            Text { text: root.title; font-size: 20px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
+            @children
+        }
+    }
+}
+
+export component App inherits Window {
+    title: "Asena";
+    background: Theme.bg;
+    preferred-width: 390px;
+    preferred-height: 800px;
+    default-font-size: 15px;
+
+    // 0 home, 1 preference list, 2 command templates, 3 template editor
+    in-out property <int> page: 0;
+
+    // ----- home -----
+    in-out property <string> url;
+    in property <[TaskItem]> tasks;
+    in property <bool> engine-ready: false;
+    in property <string> engine-status: "Starting…";
+    in property <string> toast;
+    // 0 all, 1 downloading, 2 canceled, 3 finished
+    in-out property <int> filter: 0;
+    in-out property <int> menu-task: -1;
+    in property <string> menu-title;
+    in property <int> menu-state: 0;
+
+    // ----- download sheet -----
+    in-out property <bool> sheet-open: false;
+    in property <bool> sheet-loading: false;
+    in property <string> sheet-error;
+    in property <string> info-title;
+    in property <string> info-detail;
+    in property <image> info-thumb;
+    in property <bool> info-has-thumb: false;
+    in-out property <bool> opt-playlist;
+    in-out property <bool> opt-subs;
+    in-out property <bool> opt-thumb;
+    in-out property <bool> opt-sponsor;
+    in-out property <bool> opt-audio;
+    in-out property <bool> opt-custom;
+    in-out property <string> opt-video-format;
+    in-out property <string> opt-video-quality;
+    in-out property <string> opt-audio-format;
+    in property <[TemplateItem]> templates;
+
+    // ----- preference pages -----
+    in property <string> prefs-title: "Settings";
+    in property <[PrefItem]> prefs;
+
+    // ----- template editor -----
+    in-out property <string> tpl-name;
+    in-out property <string> tpl-text;
+    in property <[ShortcutItem]> shortcuts;
+    in property <bool> use-custom: false;
+
+    // ----- dialogs -----
+    in property <bool> choice-open: false;
+    in property <string> choice-title;
+    in property <[string]> choice-options;
+    in property <int> choice-index;
+    in property <bool> text-open: false;
+    in property <string> text-title;
+    in property <string> text-hint;
+    in-out property <string> text-value;
+
+    // ----- app update: 0 none, 1 downloading, 2 ready -----
+    in property <int> update-state: 0;
+    in property <string> update-version;
+    in property <float> update-progress;
+    in property <string> update-notes;
+    in-out property <bool> update-popup: false;
+
+    callback open-page(string);
+    callback go-back();
+    callback open-sheet(string);
+    callback close-sheet();
+    callback start-download();
+    callback pick-option(string);
+    callback task-menu(int);
+    callback task-action(int, int);
+    callback pref-clicked(string);
+    callback choice-picked(int);
+    callback choice-dismissed();
+    callback text-accepted(string);
+    callback text-dismissed();
+    callback toggle-custom();
+    callback select-template(int);
+    callback edit-template(int);
+    callback new-template();
+    callback save-template();
+    callback delete-template();
+    callback toggle-shortcut(int);
+    callback template-edited();
+    callback docs();
+    callback install-update();
+    changed tpl-text => { root.template-edited(); }
+
+    // =================== home ===================
+    if root.page == 0: Rectangle {
+        VerticalLayout {
+            HorizontalLayout {
+                padding: 10px;
+                height: 64px;
+                IconButton { source: @image-url("icons/m/outlined_settings.svg"); clicked => { root.open-page("settings"); } }
+                Rectangle { }
+                IconButton { source: @image-url("icons/m/outlined_terminal.svg"); clicked => { root.open-page("templates"); } }
+            }
+            Flickable {
+                VerticalLayout {
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    padding-bottom: 120px;
+                    spacing: 0px;
+                    alignment: start;
+                    Image {
+                        source: @image-url("logo.svg");
+                        height: 88px;
+                        image-fit: contain;
+                        horizontal-alignment: left;
+                    }
+                    Rectangle { height: 10px; }
+                    Text { text: "Asena"; font-size: 45px; color: Theme.text; min-height: 56px; }
+                    Rectangle { height: 28px; }
+                    Rectangle {
+                        height: 58px;
+                        border-radius: Theme.r;
+                        border-width: field.focused ? 2px : 1px;
+                        border-color: field.focused ? Theme.accent : Theme.muted;
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            field := Field {
+                                text <=> root.url;
+                                placeholder: "Video link";
+                                border-width: 0px;
+                                background: transparent;
+                                accepted => { if (root.engine-ready && root.url != "") { root.open-sheet(root.url); } }
+                            }
+                            if root.url != "": IconButton {
+                                source: @image-url("icons/m/outlined_close.svg");
+                                tint: Theme.muted;
+                                clicked => { root.url = ""; }
+                            }
+                        }
+                    }
+                    if !root.engine-ready: Text {
+                        text: root.engine-status;
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if root.update-state == 1: Text {
+                        text: "Downloading update " + root.update-version + " · " + round(root.update-progress * 100) + "%";
+                        color: Theme.accent;
+                        font-size: 13px;
+                    }
+                    if root.tasks.length > 0: HorizontalLayout {
+                        spacing: 18px;
+                        padding-top: 22px;
+                        padding-bottom: 6px;
+                        alignment: start;
+                        for name[i] in ["All", "Downloading", "Canceled", "Finished"]: Rectangle {
+                            width: ft.preferred-width;
+                            height: 34px;
+                            ft := Text {
+                                text: name;
+                                color: i == root.filter ? Theme.accent : Theme.muted;
+                                font-size: 14px;
+                                font-weight: i == root.filter ? 700 : 400;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                y: parent.height - 2px;
+                                height: 2px;
+                                background: i == root.filter ? Theme.accent : transparent;
+                            }
+                            TouchArea { clicked => { root.filter = i; } }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 0px;
+                        for t in root.tasks: VerticalLayout {
+                            padding-bottom: shown ? 12px : 0px;
+                            property <bool> shown: root.filter == 0 || (root.filter == 1 && t.state == 0) || (root.filter == 2 && (t.state == 2 || t.state == 3)) || (root.filter == 3 && t.state == 1);
+                            if shown: TaskCard {
+                                task: t;
+                                tapped => { root.task-menu(t.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.toast != "": Rectangle {
+            x: 16px;
+            y: parent.height - 88px - self.height;
+            width: parent.width - 120px;
+            height: toast-text.preferred-height + 24px;
+            background: Theme.surface-hi;
+            border-radius: Theme.r;
+            toast-text := Text { x: 14px; width: parent.width - 28px; text: root.toast; color: Theme.text; font-size: 14px; wrap: word-wrap; vertical-alignment: center; height: parent.height; }
+        }
+        // the two FABs, as in Seal
+        Rectangle {
+            x: parent.width - 56px - 20px;
+            y: parent.height - 56px * 2 - 16px - 24px;
+            width: 56px;
+            height: 56px;
+            border-radius: Theme.r;
+            background: pa.pressed ? Theme.border : Theme.surface-hi;
+            Icon { source: @image-url("icons/m/outlined_content_paste.svg"); tint: Theme.text; width: 24px; height: 24px; }
+            pa := TouchArea { clicked => { field.paste(); } }
+        }
+        Rectangle {
+            x: parent.width - 56px - 20px;
+            y: parent.height - 56px - 24px;
+            width: 56px;
+            height: 56px;
+            border-radius: Theme.r;
+            background: !(root.engine-ready && root.url != "") ? Theme.surface-hi : da.pressed ? Theme.accent-dim : Theme.accent;
+            Icon { source: @image-url("icons/m/outlined_file_download.svg"); tint: root.engine-ready && root.url != "" ? Theme.on-accent : Theme.muted; width: 24px; height: 24px; }
+            da := TouchArea { clicked => { if (root.engine-ready && root.url != "") { root.open-sheet(root.url); } } }
+        }
+    }
+
+    // =================== preference lists ===================
+    if root.page == 1: VerticalLayout {
+        LargeBar { title: root.prefs-title; back-clicked => { root.go-back(); } }
+        Flickable {
+            VerticalLayout {
+                padding-bottom: 40px;
+                alignment: start;
+                for p in root.prefs: PrefRow {
+                    item: p;
+                    clicked => { root.pref-clicked(p.key); }
+                }
+            }
+        }
+    }
+
+    // =================== command templates ===================
+    if root.page == 2: VerticalLayout {
+        LargeBar { title: "Command template"; back-clicked => { root.go-back(); } }
+        Flickable {
+            VerticalLayout {
+                padding-bottom: 24px;
+                alignment: start;
+                PrefRow {
+                    item: { key: "use", kind: 1, title: "Use custom command", desc: "Run yt-dlp command with custom template", on: root.use-custom, value: "" };
+                    clicked => { root.toggle-custom(); }
+                }
+                for t in root.templates: Rectangle {
+                    height: 76px;
+                    background: ta.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 8px;
+                        spacing: 14px;
+                        Rectangle {
+                            width: 22px;
+                            height: 22px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 11px;
+                            border-width: 2px;
+                            border-color: t.selected ? Theme.accent : Theme.border;
+                            Rectangle { width: 10px; height: 10px; border-radius: 5px; background: t.selected ? Theme.accent : transparent; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 3px;
+                            Text { text: t.name; color: Theme.text; font-size: 16px; overflow: elide; }
+                            Text { text: t.preview; color: Theme.muted; font-size: 12px; font-family: "monospace"; overflow: elide; }
+                        }
+                        IconButton { source: @image-url("icons/m/outlined_settings.svg"); tint: Theme.muted; y: (parent.height - self.height) / 2; clicked => { root.edit-template(t.id); } }
+                    }
+                    ta := TouchArea { clicked => { root.select-template(t.id); } }
+                }
+                Rectangle { height: 12px; }
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    Btn { text: "New template"; clicked => { root.new-template(); } }
+                }
+            }
+        }
+    }
+
+    // =================== template editor ===================
+    if root.page == 3: VerticalLayout {
+        HorizontalLayout {
+            padding: 8px;
+            height: 60px;
+            spacing: 4px;
+            IconButton { source: @image-url("icons/m/filled_arrow_back.svg"); clicked => { root.go-back(); } }
+            Text { text: "Edit"; font-size: 22px; font-weight: 600; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+            TouchArea {
+                width: 70px;
+                clicked => { root.save-template(); }
+                Text { text: "Done"; color: Theme.accent; font-size: 16px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+        Flickable {
+            VerticalLayout {
+                padding: 20px;
+                padding-top: 6px;
+                padding-bottom: 40px;
+                spacing: 8px;
+                alignment: start;
+                Text { text: "Label"; color: Theme.muted; font-size: 13px; }
+                Field { text <=> root.tpl-name; }
+                Rectangle { height: 6px; }
+                Text { text: "Command template"; color: Theme.muted; font-size: 13px; }
+                Field { text <=> root.tpl-text; multiline: true; mono: true; min-height: 120px; }
+                Text { text: "Output path and URL will be added by the app."; color: Theme.muted; font-size: 12px; }
+                TouchArea {
+                    height: 36px;
+                    clicked => { root.docs(); }
+                    Text { text: "Yt-dlp usage references"; color: Theme.accent; font-size: 14px; vertical-alignment: center; }
+                }
+                Section { text: "Shortcuts"; }
+                Text { text: "Tap a row to add or remove its flag."; color: Theme.muted; font-size: 12px; }
+                for s[i] in root.shortcuts: Rectangle {
+                    height: s.header ? 36px : 54px;
+                    background: !s.header && sa.pressed ? Theme.surface-hi : transparent;
+                    border-radius: Theme.r;
+                    if s.header: Text { text: s.group; color: Theme.muted; font-size: 12px; font-weight: 700; vertical-alignment: bottom; height: parent.height - 4px; }
+                    if !s.header: HorizontalLayout {
+                        padding-left: 2px;
+                        padding-right: 6px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: s.label; color: Theme.text; font-size: 15px; overflow: elide; }
+                            Text { text: s.flag; color: Theme.muted; font-size: 12px; font-family: "monospace"; overflow: elide; }
+                        }
+                        Rectangle {
+                            width: 22px;
+                            height: 22px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 3px;
+                            border-width: 1px;
+                            border-color: s.on ? Theme.accent : Theme.border;
+                            background: s.on ? Theme.accent : transparent;
+                            Icon { source: @image-url("icons/m/outlined_check.svg"); tint: Theme.on-accent; visible: s.on; width: 14px; height: 14px; }
+                        }
+                    }
+                    sa := TouchArea { enabled: !s.header; clicked => { root.toggle-shortcut(i); } }
+                }
+                Rectangle { height: 10px; }
+                Btn { text: "Remove template"; clicked => { root.delete-template(); } }
+            }
+        }
+    }
+
+    // =================== configure sheet ===================
+    Modal { open: root.sheet-open; dismissed => { root.close-sheet(); } }
+    Rectangle {
+        width: parent.width;
+        height: min(sheet-content.preferred-height + 6px, parent.height * 0.94);
+        y: root.sheet-open ? parent.height - self.height : parent.height;
+        animate y { duration: 240ms; easing: ease-out; }
+        background: Theme.surface;
+        border-top-left-radius: 4px;
+        border-top-right-radius: 4px;
+        TouchArea { }
+        Flickable {
+            sheet-content := VerticalLayout {
+                alignment: start;
+                padding: 20px;
+                padding-top: 10px;
+                spacing: 10px;
+                Rectangle {
+                    height: 14px;
+                    Rectangle { width: 36px; height: 4px; background: Theme.border; border-radius: 2px; }
+                }
+                Icon { source: @image-url("icons/m/outlined_done_all.svg"); tint: Theme.text; height: 24px; }
+                Text { text: "Configure before downloading"; font-size: 24px; color: Theme.text; horizontal-alignment: center; wrap: word-wrap; }
+                Text { text: "Adjust this download"; font-size: 14px; color: Theme.muted; horizontal-alignment: center; }
+                if root.sheet-loading: Text { text: "Reading the link…"; color: Theme.muted; horizontal-alignment: center; }
+                if root.sheet-error != "": Text { text: root.sheet-error; color: Theme.danger; wrap: word-wrap; font-size: 14px; }
+                if !root.sheet-loading && root.sheet-error == "": VerticalLayout {
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        padding-top: 6px;
+                        Rectangle {
+                            width: 96px;
+                            height: 54px;
+                            background: Theme.surface-hi;
+                            border-radius: 4px;
+                            clip: true;
+                            if root.info-has-thumb: Image { source: root.info-thumb; width: parent.width; height: parent.height; image-fit: cover; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text { text: root.info-title; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; max-height: 38px; overflow: elide; }
+                            Text { text: root.info-detail; color: Theme.muted; font-size: 12px; overflow: elide; }
+                        }
+                    }
+                    Section { text: "General"; }
+                    GridLayout {
+                        spacing: 8px;
+                        Row {
+                            Tile { text: "Extract audio"; on <=> root.opt-audio; }
+                            Tile { text: "Download playlist"; on <=> root.opt-playlist; }
+                        }
+                        Row {
+                            Tile { text: "Embed subtitles"; on <=> root.opt-subs; }
+                            Tile { text: "Save thumbnail"; on <=> root.opt-thumb; }
+                        }
+                        Row {
+                            Tile { text: "SponsorBlock"; on <=> root.opt-sponsor; }
+                            Tile { text: "Custom command"; on <=> root.opt-custom; }
+                        }
+                    }
+                    if root.opt-custom: VerticalLayout {
+                        spacing: 2px;
+                        Section { text: "Advanced"; }
+                        for t in root.templates: Rectangle {
+                            height: 48px;
+                            background: tt.pressed ? Theme.surface-hi : transparent;
+                            border-radius: Theme.r;
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                spacing: 12px;
+                                Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 4px;
+                                    border-width: 2px;
+                                    border-color: t.selected ? Theme.accent : Theme.border;
+                                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: t.selected ? Theme.accent : transparent; }
+                                }
+                                Text { text: t.name; color: Theme.text; font-size: 15px; vertical-alignment: center; overflow: elide; }
+                            }
+                            tt := TouchArea { clicked => { root.select-template(t.id); } }
+                        }
+                        Btn { text: "New template"; clicked => { root.new-template(); } }
+                    }
+                    if !root.opt-custom: VerticalLayout {
+                        spacing: 0px;
+                        Section { text: "Additional settings"; }
+                        if !root.opt-audio: ValueRow { title: "Video format"; value: root.opt-video-format; clicked => { root.pick-option("video_format"); } }
+                        if !root.opt-audio: ValueRow { title: "Video quality"; value: root.opt-video-quality; clicked => { root.pick-option("video_quality"); } }
+                        if root.opt-audio: ValueRow { title: "Audio format"; value: root.opt-audio-format; clicked => { root.pick-option("audio_format"); } }
+                    }
+                }
+                Rectangle { height: 6px; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    Btn { width: 120px; text: "Cancel"; clicked => { root.close-sheet(); } }
+                    Btn {
+                        width: 150px;
+                        text: "Download";
+                        primary: true;
+                        enabled: !root.sheet-loading && root.sheet-error == "";
+                        clicked => { root.start-download(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // =================== task menu ===================
+    Modal { open: root.menu-task >= 0; dismissed => { root.task-menu(-1); } }
+    Rectangle {
+        width: parent.width;
+        height: menu-content.preferred-height + 8px;
+        y: root.menu-task >= 0 ? parent.height - self.height : parent.height;
+        animate y { duration: 200ms; easing: ease-out; }
+        background: Theme.surface;
+        border-top-left-radius: 4px;
+        border-top-right-radius: 4px;
+        TouchArea { }
+        menu-content := VerticalLayout {
+            padding-top: 14px;
+            padding-bottom: 14px;
+            HorizontalLayout { padding-left: 20px; padding-right: 20px; height: 30px; Text { text: root.menu-title; color: Theme.muted; font-size: 13px; overflow: elide; vertical-alignment: center; } }
+            if root.menu-state == 0: MenuItem { text: "Cancel"; clicked => { root.task-action(root.menu-task, 0); } }
+            if root.menu-state == 2 || root.menu-state == 3: MenuItem { text: "Resume"; clicked => { root.task-action(root.menu-task, 1); } }
+            if root.menu-state == 1: MenuItem { text: "Open file"; clicked => { root.task-action(root.menu-task, 2); } }
+            MenuItem { text: "Copy link"; clicked => { root.task-action(root.menu-task, 3); } }
+            MenuItem { text: "Open link"; clicked => { root.task-action(root.menu-task, 4); } }
+            if root.menu-state != 0: MenuItem { text: "Remove"; danger: true; clicked => { root.task-action(root.menu-task, 5); } }
+        }
+    }
+
+    // =================== dialogs ===================
+    Dialog {
+        open: root.choice-open;
+        title: root.choice-title;
+        dismissed => { root.choice-dismissed(); }
+        VerticalLayout {
+            for o[i] in root.choice-options: Rectangle {
+                height: 48px;
+                background: ct.pressed ? Theme.surface-hi : transparent;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        width: 20px;
+                        height: 20px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        border-width: 2px;
+                        border-color: i == root.choice-index ? Theme.accent : Theme.border;
+                        Rectangle { width: 8px; height: 8px; border-radius: 4px; background: i == root.choice-index ? Theme.accent : transparent; }
+                    }
+                    Text { text: o; color: Theme.text; font-size: 16px; vertical-alignment: center; }
+                }
+                ct := TouchArea { clicked => { root.choice-picked(i); } }
+            }
+        }
+    }
+    Dialog {
+        open: root.text-open;
+        title: root.text-title;
+        dismissed => { root.text-dismissed(); }
+        if root.text-hint != "": Text { text: root.text-hint; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        tf := Field { text <=> root.text-value; accepted => { root.text-accepted(root.text-value); } }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            Btn { width: 110px; text: "Cancel"; clicked => { root.text-dismissed(); } }
+            Btn { width: 110px; text: "Save"; primary: true; clicked => { root.text-accepted(root.text-value); } }
+        }
+    }
+    Dialog {
+        open: root.update-popup && root.update-state == 2;
+        title: "Update ready";
+        dismissed => { root.update-popup = false; }
+        Text { text: "Asena " + root.update-version + " is downloaded. Install it now?"; color: Theme.text; font-size: 15px; wrap: word-wrap; }
+        Text { text: root.update-notes; color: Theme.muted; font-size: 12px; wrap: word-wrap; max-height: 90px; overflow: elide; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            Btn { width: 110px; text: "Later"; clicked => { root.update-popup = false; } }
+            Btn { width: 110px; text: "Install"; primary: true; clicked => { root.update-popup = false; root.install-update(); } }
+        }
+    }
+}

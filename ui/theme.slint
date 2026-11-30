@@ -1,0 +1,56 @@
+export global Theme {
+    in-out property <bool> dark: true;
+    out property <color> bg: dark ? #1d1e20 : #f3f3f1;
+    out property <color> surface: dark ? #26272a : #ffffff;
+    out property <color> surface-hi: dark ? #313236 : #e9e9e6;
+    out property <color> border: dark ? #3a3b40 : #d6d6d2;
+    out property <color> text: dark ? #e9e9eb : #1b1b1d;
+    out property <color> muted: dark ? #8f9096 : #66676c;
+    out property <color> accent: dark ? #e3a83b : #9a6a00;
+    out property <color> accent-dim: dark ? #b98727 : #7a5400;
+    out property <color> accent-bg: dark ? #3a3123 : #f3e6c8;
+    out property <color> on-accent: dark ? #1a1a1a : #ffffff;
+    out property <color> danger: dark ? #e5645a : #b3261e;
+    out property <color> ok: dark ? #6cc08b : #1d7a43;
+    out property <length> r: 4px;
+}
+
+export struct TaskItem {
+    id: int,
+    title: string,
+    uploader: string,
+    duration: string,
+    detail: string,
+    progress: float,
+    // 0 running, 1 done, 2 failed, 3 canceled
+    state: int,
+    thumb: image,
+    has-thumb: bool,
+}
+
+export struct PrefItem {
+    key: string,
+    // 0 header, 1 switch, 2 text, 3 choice, 4 nav, 5 action, 6 note
+    kind: int,
+    title: string,
+    desc: string,
+    on: bool,
+    value: string,
+    icon: image,
+    has-icon: bool,
+}
+
+export struct TemplateItem {
+    id: int,
+    name: string,
+    preview: string,
+    selected: bool,
+}
+
+export struct ShortcutItem {
+    label: string,
+    flag: string,
+    group: string,
+    header: bool,
+    on: bool,
+}
