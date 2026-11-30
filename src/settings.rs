@@ -153,6 +153,7 @@ pub const DEFS: &[Def] = &[
     d("hidden", "user_agent_string", "", "", Kind::Text, ""),
     d("hidden", "embed_thumbnail", "", "", Kind::Text, "0"),
     d("hidden", "grid_view", "", "", Kind::Text, "1"),
+    d("hidden", "welcome_dialog", "", "", Kind::Text, "1"),
     // ---- Troubleshooting (TroubleshootingPage.kt) ----
     d("trouble", "t_note", "", "Encountered an error? Before reporting a new issue, please search the issue tracker. Many problems are fixed by updating yt-dlp.", Kind::Note, ""),
     d("trouble", "h_update", "Update", "", Kind::Header, ""),

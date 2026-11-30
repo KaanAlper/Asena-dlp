@@ -855,6 +855,12 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     let ui = App::new().expect("window");
     apply_theme(&ui, &settings);
     ui.set_grid_view(settings.on("grid_view"));
+    let welcome = settings.get("welcome_dialog").parse::<i32>().unwrap_or(1);
+    if welcome > 0 {
+        ui.set_welcome_can_hide(welcome > 1);
+        ui.set_welcome_never(false);
+        ui.set_welcome_open(true);
+    }
     ui.set_tasks(model::<TaskItem>(vec![]));
     ui.set_templates(model::<TemplateItem>(vec![]));
     ui.set_cmd_tasks(model::<CmdTaskItem>(vec![]));
@@ -1046,6 +1052,24 @@ fn wire_navigation(ui: &App, sh: &Sh) {
         s.save();
         ui.set_sb_open(false);
         refresh_prefs(&ui, &s);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_welcome_dismiss(move || {
+        let ui = weak.unwrap();
+        let never = ui.get_welcome_never();
+        {
+            let mut st = s.settings.lock().unwrap();
+            let cur = st.get("welcome_dialog").parse::<i32>().unwrap_or(1);
+            st.set("welcome_dialog", if never { "0".into() } else { (cur + 1).to_string() });
+        }
+        s.save();
+        ui.set_welcome_open(false);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_welcome_settings(move || {
+        let ui = weak.unwrap();
+        ui.invoke_welcome_dismiss();
+        push_page(&ui, &s, "settings");
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_toggle_view(move || {

@@ -262,6 +262,34 @@ component FlatChip inherits Rectangle {
     ca := TouchArea { clicked => { root.clicked(); } }
 }
 
+/// Animated Material 3 indeterminate CircularProgressIndicator.
+component Spinner inherits Rectangle {
+    in property <length> size: 36px;
+    in property <length> stroke-w: 3.5px;
+    in property <color> tint: Theme.accent;
+    width: size;
+    height: size;
+    property <angle> a0: mod(animation-tick(), 1100ms) / 1100ms * 360deg;
+    property <angle> a1: a0 + 230deg;
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.tint;
+        stroke-width: root.stroke-w;
+        MoveTo { x: 50 + 42 * sin(root.a0); y: 50 - 42 * cos(root.a0); }
+        ArcTo {
+            radius-x: 42;
+            radius-y: 42;
+            x: 50 + 42 * sin(root.a1);
+            y: 50 - 42 * cos(root.a1);
+            large-arc: true;
+            sweep: true;
+        }
+    }
+}
+
 /// CustomCommandTaskItem (DownloadQueueItem.kt)
 component CmdTaskCard inherits Rectangle {
     in property <CmdTaskItem> task;
@@ -308,20 +336,12 @@ component CmdTaskCard inherits Rectangle {
                             sweep: true;
                         }
                     }
-                    if task.progress <= 0.005: Path {
-                        width: 24px;
-                        height: 24px;
-                        stroke: root.accent;
-                        stroke-width: 3px;
-                        MoveTo { x: 12; y: 1.5; }
-                        ArcTo {
-                            radius-x: 10.5;
-                            radius-y: 10.5;
-                            x: 22.5;
-                            y: 12;
-                            large-arc: false;
-                            sweep: true;
-                        }
+                    if task.progress <= 0.005: Spinner {
+                        x: -3px;
+                        y: -3px;
+                        size: 24px;
+                        stroke-w: 3px;
+                        tint: root.accent;
                     }
                 }
             }
@@ -797,6 +817,11 @@ export component App inherits Window {
     callback sb-chip(string);
     callback sb-docs();
     callback sb-save();
+    in-out property <bool> welcome-open: false;
+    in property <bool> welcome-can-hide: false;
+    in-out property <bool> welcome-never: false;
+    callback welcome-dismiss();
+    callback welcome-settings();
     in property <bool> choice-open: false;
     in property <string> choice-title;
     in property <string> choice-body;
@@ -2018,9 +2043,13 @@ export component App inherits Window {
                     }
                 }
                 if !root.sheet-input && root.sheet-loading: VerticalLayout {
-                    padding-top: 120px;
-                    padding-bottom: 120px;
-                    Text { text: "Loading…"; color: Theme.muted; horizontal-alignment: center; }
+                    padding-top: 96px;
+                    padding-bottom: 96px;
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        Spinner { size: 40px; stroke-w: 4px; tint: Theme.accent; }
+                    }
                 }
                 if !root.sheet-input && !root.sheet-loading && root.sheet-error != "": VerticalLayout {
                     padding-left: 20px;
@@ -3142,6 +3171,63 @@ export component App inherits Window {
             spacing: 8px;
             TextBtn { text: "Cancel"; clicked => { root.sb-open = false; } }
             TextBtn { text: "Confirm"; clicked => { root.sb-save(); } }
+        }
+    }
+
+    // WelcomeDialog (WelcomeDialog.kt)
+    Dialog {
+        open: root.welcome-open;
+        title: "User guide";
+        dismissed => { root.welcome-dismiss(); }
+        Flickable {
+            height: min(wel-col.preferred-height, 360px);
+            content-height: wel-col.preferred-height;
+            wel-col := VerticalLayout {
+                width: parent.width;
+                spacing: 12px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Image { source: @image-url("icons/m/outlined_content_paste.svg"); colorize: Theme.muted; width: 24px; height: 24px; y: 2px; }
+                    Text { horizontal-stretch: 1; text: "Click \"Paste\" to get video link from your clipboard."; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Image { source: @image-url("icons/m/outlined_file_download.svg"); colorize: Theme.muted; width: 24px; height: 24px; y: 2px; }
+                    Text { horizontal-stretch: 1; text: "Then click \"Download\" after adjusting its settings."; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Image { source: @image-url("icons/m/outlined_subscriptions.svg"); colorize: Theme.muted; width: 24px; height: 24px; y: 2px; }
+                    Text { horizontal-stretch: 1; text: "Check and manage in-app downloads, including videos and audio files."; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Image { source: @image-url("icons/m/outlined_downloading.svg"); colorize: Theme.muted; width: 24px; height: 24px; y: 2px; }
+                    Text { horizontal-stretch: 1; text: "Please set battery usage of this app to \"Unrestricted\" in the system settings to download in the background."; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Image { source: @image-url("icons/m/outlined_settings_suggest.svg"); colorize: Theme.muted; width: 24px; height: 24px; y: 2px; }
+                    Text { horizontal-stretch: 1; text: "Take a look at the download settings and make sure you have the latest version of yt-dlp before using it."; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                }
+                if root.welcome-can-hide: Rectangle {
+                    height: 44px;
+                    background: wca.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout { alignment: center; Checkbox { on: root.welcome-never; } }
+                        Text { text: "Don't show up again"; color: Theme.text; font-size: 14px; vertical-alignment: center; }
+                    }
+                    wca := TouchArea { clicked => { root.welcome-never = !root.welcome-never; } }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            TextBtn { text: "Close"; clicked => { root.welcome-dismiss(); } }
+            TextBtn { text: "Open settings"; clicked => { root.welcome-settings(); } }
         }
     }
 

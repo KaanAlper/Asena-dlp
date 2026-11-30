@@ -28,7 +28,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/component/CommonComponents.kt` (22 lines)
 - [~] `ui/component/DialogItems.kt` (216 lines) — radio items done, checkbox/switch items not
 - [~] `ui/component/Dialogs.kt` (331 lines) — SealDialog done
-- [~] `ui/component/DownloadQueueItem.kt` (354 lines) — CustomCommandTaskItem done (no harmonized green/tinted surface yet, indeterminate spinner is static arc)
+- [~] `ui/component/DownloadQueueItem.kt` (354 lines) — CustomCommandTaskItem + animated indeterminate Spinner done (no harmonized green/tinted surface yet)
 - [~] `ui/component/FormatItem.kt` (557 lines) — cards done (no long-press copy on suggested), preview header done
 - [ ] `ui/component/IconButtons.kt` (68 lines)
 - [ ] `ui/component/ModalBottomSheetM2.kt` (184 lines)
@@ -92,12 +92,12 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/page/settings/SettingsPage.kt` (245 lines)
 - [~] `ui/page/settings/troubleshooting/TroubleshootingPage.kt` (188 lines) — issue rows are not grouped in an outlined card
 - [ ] `ui/page/UpdateDialog.kt` (136 lines)
-- [ ] `ui/page/videolist/ExportImportDialog.kt` (205 lines)
-- [ ] `ui/page/videolist/RemoveItemDialog.kt` (60 lines)
-- [ ] `ui/page/videolist/VideoDetailDrawer.kt` (223 lines)
-- [ ] `ui/page/videolist/VideoListPage.kt` (665 lines)
-- [ ] `ui/page/videolist/VideoListViewModel.kt` (148 lines)
-- [ ] `ui/page/WelcomeDialog.kt` (104 lines)
+- [~] `ui/page/videolist/ExportImportDialog.kt` (205 lines) — clipboard export/import wired on VideoListPage
+- [x] `ui/page/videolist/RemoveItemDialog.kt` (60 lines)
+- [x] `ui/page/videolist/VideoDetailDrawer.kt` (223 lines)
+- [x] `ui/page/videolist/VideoListPage.kt` (665 lines)
+- [x] `ui/page/videolist/VideoListViewModel.kt` (148 lines)
+- [x] `ui/page/WelcomeDialog.kt` (104 lines)
 - [x] `ui/page/YtdlpUpdater.kt` (49 lines)
 - [ ] `ui/svg/drawablevectors/Coder.kt` (1451 lines)
 - [ ] `ui/svg/drawablevectors/Download.kt` (411 lines)
