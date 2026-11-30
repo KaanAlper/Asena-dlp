@@ -117,9 +117,8 @@ pub const DEFS: &[Def] = &[
     d("interaction", "h_before", "Configure before download", "", Kind::Header, ""),
     d("interaction", "download_type_init", "Download type", "", Kind::Choice(DOWNLOAD_TYPE), "Use previous selection"),
     // ---- Look & feel (AppearancePreferences.kt) ----
-    d("look", "h_look", "Look & feel", "", Kind::Header, ""),
     d("look", "dark_theme", "Dark theme", "", Kind::SwitchDialog, "On"),
-    d("look", "language", "Display language", "English", Kind::Note, ""),
+    d("look", "language", "Display language", "English", Kind::Nav, ""),
     // ---- About (AboutPage.kt) ----
     d("about", "readme", "README", "Check the GitHub repository and the README", Kind::Action, ""),
     d("about", "release", "Latest release", "Look for changelogs and new versions", Kind::Action, ""),
@@ -133,6 +132,10 @@ pub const DEFS: &[Def] = &[
     d("hidden", "sorting_fields", "", "", Kind::Text, ""),
     d("hidden", "audio_convert_format", "", "", Kind::Text, "MP3"),
     d("hidden", "update_channel", "", "", Kind::Text, "Stable"),
+    d("hidden", "theme_color", "", "", Kind::Text, "10736781"),
+    d("hidden", "palette_style", "", "", Kind::Text, "4"),
+    d("hidden", "high_contrast", "", "", Kind::Text, "0"),
+    d("hidden", "dynamic_color", "", "", Kind::Text, "0"),
     // ---- Troubleshooting (TroubleshootingPage.kt) ----
     d("trouble", "t_note", "", "Encountered an error? Before reporting a new issue, please search the issue tracker. Many problems are fixed by updating yt-dlp.", Kind::Note, ""),
     d("trouble", "h_update", "Update", "", Kind::Header, ""),

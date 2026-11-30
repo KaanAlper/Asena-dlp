@@ -1,65 +1,100 @@
-import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem } from "theme.slint";
+import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem } from "theme.slint";
+import { Palette } from "std-widgets.slint";
 import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
-export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem }
+export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem }
 
-component TaskCard inherits Rectangle {
+/// Seal's VideoCardV2: a Card with the thumbnail on top (state label, action button, duration over it),
+/// then title, uploader and the more button.
+component VideoCard inherits Rectangle {
     in property <TaskItem> task;
-    callback tapped();
-    background: ta.pressed ? Theme.surface-hi : Theme.surface;
-    border-radius: Theme.r;
-    border-width: 1px;
-    border-color: Theme.border;
+    callback more();
+    callback action();
+    background: Theme.dark ? Theme.surface : Theme.container-lowest;
+    border-radius: Theme.r-card;
+    clip: true;
     VerticalLayout {
-        padding: 10px;
-        spacing: 8px;
-        HorizontalLayout {
-            spacing: 12px;
+        Rectangle {
+            height: self.width * 9 / 16;
+            background: Theme.surface-hi;
+            if task.has-thumb: Image { source: task.thumb; width: parent.width; height: parent.height; image-fit: cover; }
+            // CardStateIndicator
             Rectangle {
-                width: 112px;
-                height: 63px;
-                background: Theme.surface-hi;
-                border-radius: 4px;
-                clip: true;
-                if task.has-thumb: Image { source: task.thumb; width: parent.width; height: parent.height; image-fit: cover; }
-                if !task.has-thumb: Icon { source: @image-url("icons/m/round_play_arrow.svg"); tint: Theme.muted; width: 24px; height: 24px; }
-                if task.duration != "": Rectangle {
-                    x: parent.width - self.width - 4px;
-                    y: parent.height - self.height - 4px;
-                    width: dur.preferred-width + 10px;
-                    height: 18px;
-                    background: #000000b0;
-                    border-radius: 3px;
-                    dur := Text { text: task.duration; color: #ffffff; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                x: 8px;
+                y: 12px;
+                width: state-text.preferred-width + 8px;
+                height: 18px;
+                background: #000000ad;
+                border-radius: Theme.r-chip / 2;
+                state-text := Text {
+                    x: 4px;
+                    text: task.state == 0 ? "Downloading" : task.state == 1 ? "Downloaded" : task.state == 2 ? "Error" : "Canceled";
+                    color: #ffffff;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    height: parent.height;
                 }
             }
-            VerticalLayout {
-                spacing: 3px;
-                alignment: center;
-                Text { text: task.title; color: Theme.text; font-size: 15px; font-weight: 600; wrap: word-wrap; max-height: 40px; overflow: elide; }
-                if task.uploader != "": Text { text: task.uploader; color: Theme.muted; font-size: 12px; overflow: elide; }
+            // ActionButton: 64dp circle, 36dp icon, a progress ring while running
+            Rectangle {
+                x: (parent.width - 64px) / 2;
+                y: (parent.height - 64px) / 2;
+                width: 64px;
+                height: 64px;
+                border-radius: 32px;
+                background: Theme.action-bg;
+                Image {
+                    source: task.state == 0 ? @image-url("icons/m/outlined_cancel.svg") : task.state == 1 ? @image-url("icons/m/round_play_arrow.svg") : task.state == 2 ? @image-url("icons/m/round_restart_alt.svg") : @image-url("icons/m/round_download.svg");
+                    colorize: Theme.action-fg;
+                    width: 36px;
+                    height: 36px;
+                    x: 14px;
+                    y: 14px;
+                }
+                if (task.state == 0 || task.state == 3) && task.progress > 0.005: Path {
+                    width: 64px;
+                    height: 64px;
+                    stroke: Theme.action-fg;
+                    stroke-width: 4px;
+                    MoveTo { x: 32; y: 2; }
+                    ArcTo {
+                        radius-x: 30;
+                        radius-y: 30;
+                        x: 32 + 30 * sin(min(task.progress, 0.999) * 360deg);
+                        y: 32 - 30 * cos(min(task.progress, 0.999) * 360deg);
+                        large-arc: task.progress > 0.5;
+                        sweep: true;
+                    }
+                }
+                TouchArea { clicked => { root.action(); } }
+            }
+            // VideoInfoLabel
+            if task.duration != "": Rectangle {
+                x: parent.width - self.width - 4px;
+                y: parent.height - self.height - 4px;
+                width: dur.preferred-width + 8px;
+                height: 18px;
+                background: #000000ad;
+                border-radius: Theme.r-chip / 2;
+                dur := Text { x: 4px; text: task.duration; color: #ffffff; font-size: 11px; vertical-alignment: center; height: parent.height; }
             }
         }
         HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: task.detail;
-                color: task.state == 2 ? Theme.danger : task.state == 1 ? Theme.ok : Theme.muted;
-                font-size: 12px;
-                overflow: elide;
-                vertical-alignment: center;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 3px;
+                Text { text: task.title; color: Theme.text; font-size: 14px; font-weight: 500; wrap: word-wrap; max-height: 40px; overflow: elide; }
+                if task.uploader != "": Text { text: task.uploader; color: Theme.muted; font-size: 12px; overflow: elide; }
+                if task.state == 2: Text { text: task.detail; color: Theme.danger; font-size: 12px; overflow: elide; }
             }
-        }
-        if task.state == 0 || task.state == 3 || task.state == 2: Rectangle {
-            height: 3px;
-            background: Theme.border;
-            Rectangle {
-                x: 0px;
-                width: parent.width * task.progress;
-                background: task.state == 2 ? Theme.danger : Theme.accent;
+            IconButton {
+                width: 40px;
+                source: @image-url("icons/m/outlined_more_vert.svg");
+                tint: Theme.muted;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.more(); }
             }
         }
     }
-    ta := TouchArea { clicked => { root.tapped(); } }
 }
 
 component MenuItem inherits Rectangle {
@@ -142,6 +177,15 @@ export component App inherits Window {
     in-out property <string> opt-video-quality;
     in-out property <string> opt-audio-format;
     in property <[TemplateItem]> templates;
+
+    // ----- Look & feel -----
+    out property <bool> system-dark: Palette.color-scheme == ColorScheme.dark;
+    callback theme-changed();
+    changed system-dark => { root.theme-changed(); }
+    in property <bool> look-header: false;
+    in property <[SwatchItem]> swatches;
+    in property <int> sample-index: 0;
+    callback pick-swatch(int);
 
     // ----- preference pages -----
     in property <string> prefs-title: "Settings";
@@ -283,9 +327,10 @@ export component App inherits Window {
                         for t in root.tasks: VerticalLayout {
                             padding-bottom: shown ? 12px : 0px;
                             property <bool> shown: root.filter == 0 || (root.filter == 1 && t.state == 0) || (root.filter == 2 && (t.state == 2 || t.state == 3)) || (root.filter == 3 && t.state == 1);
-                            if shown: TaskCard {
+                            if shown: VideoCard {
                                 task: t;
-                                tapped => { root.task-menu(t.id); }
+                                more => { root.task-menu(t.id); }
+                                action => { root.task-action(t.id, t.state == 0 ? 0 : t.state == 1 ? 2 : 1); }
                             }
                         }
                     }
@@ -331,6 +376,53 @@ export component App inherits Window {
             VerticalLayout {
                 padding-bottom: 40px;
                 alignment: start;
+                if root.look-header: VerticalLayout {
+                    padding: 18px;
+                    VideoCard {
+                        task: { id: 0, title: "Video title sample text", uploader: "Video creator sample text", duration: "", detail: "", progress: 0.8, state: 0, thumb: root.sample-index == 0 ? @image-url("samples/sample.jpg") : root.sample-index == 1 ? @image-url("samples/sample1.jpg") : root.sample-index == 2 ? @image-url("samples/sample2.jpg") : @image-url("samples/sample3.jpg"), has-thumb: true };
+                    }
+                }
+                if root.look-header: Flickable {
+                    height: 88px;
+                    viewport-width: root.swatches.length * 76px + 24px;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        spacing: 0px;
+                        for sw[i] in root.swatches: Rectangle {
+                            width: 76px;
+                            height: 80px;
+                            Rectangle {
+                                x: 6px;
+                                y: 8px;
+                                width: 64px;
+                                height: 64px;
+                                border-radius: Theme.r-fab;
+                                background: Theme.dark ? Theme.surface : Theme.container-lowest;
+                                Rectangle {
+                                    x: 8px;
+                                    y: 8px;
+                                    width: 48px;
+                                    height: 48px;
+                                    border-radius: 24px;
+                                    background: sw.c1;
+                                    clip: true;
+                                    Rectangle { x: 0px; y: 24px; width: 24px; height: 24px; background: sw.c2; }
+                                    Rectangle { x: 24px; y: 24px; width: 24px; height: 24px; background: sw.c3; }
+                                    if sw.selected: Rectangle {
+                                        x: 10px;
+                                        y: 10px;
+                                        width: 28px;
+                                        height: 28px;
+                                        border-radius: 14px;
+                                        background: Theme.accent-bg;
+                                        Image { source: @image-url("icons/m/outlined_check.svg"); colorize: Theme.on-accent-container; width: 16px; height: 16px; x: 6px; y: 6px; }
+                                    }
+                                }
+                                TouchArea { clicked => { root.pick-swatch(i); } }
+                            }
+                        }
+                    }
+                }
                 for p in root.prefs: PrefRow {
                     item: p;
                     clicked => { root.pref-clicked(p.key); }

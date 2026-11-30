@@ -243,6 +243,15 @@ export component PrefRow inherits Rectangle {
                 source: item.icon;
                 tint: item.kind == 7 ? Theme.accent : Theme.muted;
             }
+            if item.kind == 10: Rectangle {
+                width: 20px;
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 10px;
+                border-width: 2px;
+                border-color: item.on ? Theme.accent : Theme.outline;
+                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: item.on ? Theme.accent : transparent; }
+            }
             if !item.has-icon && item.kind != 7: Rectangle { width: 0px; }
             VerticalLayout {
                 spacing: 2px;

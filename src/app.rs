@@ -2,7 +2,7 @@
 
 use crate::engine::{self, DlOpts, Engine, Ev, Info, Prefs, TaskCtl};
 use crate::settings::{self, template_has, template_toggle, Kind, Settings, Template, DEFS};
-use crate::{platform, update, App, PrefItem, ShortcutItem, TaskItem, TemplateItem, Theme, APP_VERSION};
+use crate::{platform, theme, update, App, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, APP_VERSION};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -60,6 +60,8 @@ fn page_title(id: &str) -> &'static str {
         "look" => "Look & feel",
         "about" => "About",
         "subdirectory" => "Save to subdirectory",
+        "dark" => "Dark theme",
+        "languages" => "Language",
         "trouble" => "Troubleshooting",
         _ => "Settings",
     }
@@ -202,6 +204,7 @@ fn pref_icon(page: &str, key: &str) -> Option<&'static str> {
         "issue" => "outlined_contact_support",
         "version" => "outlined_info",
         "dark_theme" => "outlined_dark_mode",
+        "high_contrast" => "outlined_contrast",
         "download_type_init" => "outlined_done_all",
         "download_archive" | "clear_archive" => "outlined_archive",
         "language" => "outlined_translate",
@@ -229,6 +232,16 @@ fn pref_on(page: &str, mut p: PrefItem) -> PrefItem {
 
 fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
     let st = sh.settings.lock().unwrap();
+    if page == "dark" {
+        let cur = st.get("dark_theme");
+        let mut v: Vec<PrefItem> = settings::DARK_THEME.iter().map(|o| radio(&format!("radio:{o}"), o, *o == cur)).collect();
+        v.push(pref("h_additional", 0, "Additional settings", "", false, ""));
+        v.push(pref_on("dark", pref("high_contrast", 1, "High contrast", "", st.on("high_contrast"), "")));
+        return v;
+    }
+    if page == "languages" {
+        return vec![radio("radio:English", "English", true)];
+    }
     if page == "settings" {
         return SETTINGS_PAGES.iter().map(|(k, t, d)| pref_on("settings", pref(k, 7, t, d, false, ""))).collect();
     }
@@ -276,6 +289,71 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
     out
 }
 
+fn col(argb: u32) -> slint::Color {
+    slint::Color::from_argb_encoded(argb)
+}
+
+/// Seal's `SealTheme`: the stored seed, palette style and dark/light choice become the colours.
+fn apply_theme(ui: &App, st: &Settings) {
+    let seed: u32 = st.get("theme_color").parse().unwrap_or(theme::DEFAULT_SEED);
+    let style: usize = st.get("palette_style").parse().unwrap_or(theme::STYLE_MONOCHROME);
+    let dark = match st.get("dark_theme").as_str() {
+        "Off" => false,
+        "Follow system" => ui.get_system_dark(),
+        _ => true,
+    };
+    let sc = theme::scheme(seed, style, !dark, st.on("high_contrast"));
+    let t = ui.global::<Theme>();
+    t.set_dark(dark);
+    t.set_bg(col(sc.background));
+    t.set_surface(col(sc.surface_container));
+    t.set_surface_hi(col(sc.surface_container_highest));
+    t.set_border(col(sc.outline_variant));
+    t.set_text(col(sc.on_surface));
+    t.set_muted(col(sc.on_surface_variant));
+    t.set_accent(col(sc.primary));
+    t.set_accent_dim(col((sc.primary & 0xFF00_0000) | ((sc.primary & 0x00FE_FEFE) >> 1) + ((sc.primary & 0x00FE_FEFE) >> 3 & 0x001F_1F1F)));
+    t.set_accent_bg(col(sc.primary_container));
+    t.set_on_accent(col(sc.on_primary));
+    t.set_on_accent_container(col(sc.on_primary_container));
+    t.set_container_high(col(sc.surface_container_high));
+    t.set_container_lowest(col(sc.surface_container_lowest));
+    t.set_secondary_container(col(sc.secondary_container));
+    t.set_on_secondary_container(col(sc.on_secondary_container));
+    t.set_action_bg(col((sc.on_secondary_fixed & 0x00FF_FFFF) | 0xAD00_0000));
+    t.set_action_fg(col(sc.secondary_fixed));
+    t.set_outline(col(sc.outline));
+}
+
+/// The colour picker: ten seeds in four styles each, then Monochrome (`ColorButtons`).
+fn swatch_rows(st: &Settings) -> ModelRc<SwatchItem> {
+    let seed: u32 = st.get("theme_color").parse().unwrap_or(theme::DEFAULT_SEED);
+    let style: usize = st.get("palette_style").parse().unwrap_or(theme::STYLE_MONOCHROME);
+    let mut rows = Vec::new();
+    for c in theme::color_list() {
+        for s in 0..theme::STYLE_MONOCHROME {
+            let (a, b, d) = theme::swatch(c, s);
+            rows.push(SwatchItem { c1: col(a), c2: col(b), c3: col(d), selected: seed == c && style == s });
+        }
+    }
+    let (a, b, d) = theme::swatch(0xFF00_0000, theme::STYLE_MONOCHROME);
+    rows.push(SwatchItem { c1: col(a), c2: col(b), c3: col(d), selected: style == theme::STYLE_MONOCHROME });
+    model(rows)
+}
+
+fn swatch_seed_style(i: usize) -> (u32, usize) {
+    let list = theme::color_list();
+    if i >= list.len() * theme::STYLE_MONOCHROME {
+        (0xFF00_0000, theme::STYLE_MONOCHROME)
+    } else {
+        (list[i / theme::STYLE_MONOCHROME], i % theme::STYLE_MONOCHROME)
+    }
+}
+
+fn radio(key: &str, title: &str, on: bool) -> PrefItem {
+    pref(key, 10, title, "", on, "")
+}
+
 fn show_page(ui: &App, sh: &Shared) {
     let top = sh.nav.lock().unwrap().last().cloned().unwrap_or_else(|| "home".into());
     match top.as_str() {
@@ -286,6 +364,12 @@ fn show_page(ui: &App, sh: &Shared) {
         }
         "template-edit" => ui.set_page(3),
         id => {
+            ui.set_look_header(id == "look");
+            if id == "look" {
+                let st = sh.settings.lock().unwrap();
+                ui.set_swatches(swatch_rows(&st));
+                ui.set_sample_index((std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 4) as i32);
+            }
             ui.set_prefs_title(page_title(id).into());
             ui.set_prefs(model(pref_items(sh, id)));
             ui.set_page(1);
@@ -365,10 +449,11 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     });
 
     let ui = App::new().expect("window");
-    ui.global::<Theme>().set_dark(settings.get("dark_theme") != "Off");
+    apply_theme(&ui, &settings);
     ui.set_tasks(model::<TaskItem>(vec![]));
     ui.set_templates(model::<TemplateItem>(vec![]));
 
+    wire_theme(&ui, &sh);
     wire_navigation(&ui, &sh);
     wire_sheet(&ui, &sh);
     wire_tasks(&ui, &sh);
@@ -420,6 +505,29 @@ fn preview(ui: &App, sh: &Sh) {
         }
         _ => {}
     }
+}
+
+fn wire_theme(ui: &App, sh: &Sh) {
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_pick_swatch(move |i| {
+        let ui = weak.unwrap();
+        let (seed, style) = swatch_seed_style(i as usize);
+        {
+            let mut st = s.settings.lock().unwrap();
+            st.set("theme_color", seed.to_string());
+            st.set("palette_style", style.to_string());
+            st.set("dynamic_color", "0");
+        }
+        s.save();
+        let st = s.settings.lock().unwrap().clone();
+        apply_theme(&ui, &st);
+        ui.set_swatches(swatch_rows(&st));
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_theme_changed(move || {
+        let st = s.settings.lock().unwrap().clone();
+        apply_theme(&weak.unwrap(), &st);
+    });
 }
 
 fn wire_navigation(ui: &App, sh: &Sh) {
@@ -801,6 +909,22 @@ fn wire_prefs(ui: &App, sh: &Sh) {
             push_page(&ui, &s, &key);
             return;
         }
+        if let Some(v) = key.strip_prefix("radio:") {
+            if page == "dark" {
+                s.settings.lock().unwrap().set("dark_theme", v);
+                s.save();
+                apply_theme(&ui, &s.settings.lock().unwrap());
+                refresh_prefs(&ui, &s);
+            }
+            return;
+        }
+        if key == "high_contrast" {
+            s.settings.lock().unwrap().toggle("high_contrast");
+            s.save();
+            apply_theme(&ui, &s.settings.lock().unwrap());
+            refresh_prefs(&ui, &s);
+            return;
+        }
         let Some(d) = settings::def(&page, &key) else { return };
         match d.kind {
             Kind::Switch => {
@@ -839,7 +963,7 @@ fn wire_prefs(ui: &App, sh: &Sh) {
         if key == "dark_theme" {
             let off = s.settings.lock().unwrap().get("dark_theme") == "Off";
             s.settings.lock().unwrap().set("dark_theme", if off { "On" } else { "Off" });
-            ui.global::<Theme>().set_dark(off);
+            apply_theme(&ui, &s.settings.lock().unwrap());
         } else {
             s.settings.lock().unwrap().toggle(&key);
         }
@@ -951,7 +1075,7 @@ fn switch_dialog(ui: &App, sh: &Sh, key: &str) {
         "rate_limit" => text_dialog(ui, sh, "max_rate", "Maximum rate"),
         "proxy" => text_dialog(ui, sh, "proxy_url", "Proxy"),
         "audio_convert" => choice("audio_convert_format", "Convert audio format", settings::AUDIO_CONVERT),
-        "dark_theme" => choice("dark_theme", "Dark theme", settings::DARK_THEME),
+        "dark_theme" => push_page(ui, sh, "dark"),
         "auto_update" => choice("update_channel", "Update channel", settings::UPDATE_CHANNEL),
         _ => {}
     }

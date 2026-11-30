@@ -7,6 +7,7 @@ pub mod engine;
 mod platform;
 pub mod settings;
 pub mod update;
+pub mod theme;
 
 mod icons {
     include!(concat!(env!("OUT_DIR"), "/icons.rs"));
