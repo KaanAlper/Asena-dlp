@@ -209,7 +209,13 @@ impl Engine {
         if !out.status.success() {
             return Err(last_error(&String::from_utf8_lossy(&out.stderr)));
         }
-        serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+        let v: VideoInfo = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+        // keep yt-dlp's full answer: the download reads it back instead of extracting the link a second time
+        if playlist_index.is_none() && !v.id.is_empty() {
+            let _ = std::fs::create_dir_all(&p.temp_dir);
+            let _ = std::fs::write(info_json_path(p, &v.id), &out.stdout);
+        }
+        Ok(v)
     }
 
     /// Runs one task: Seal's custom command, or `fetchVideoInfoFromUrl` then `downloadVideo`.
@@ -238,7 +244,12 @@ impl Engine {
             let dir = if p.extract_audio || info.vcodec.as_deref() == Some("none") { &p.audio_dir } else { &p.video_dir };
             let dir = if p.private_directory { &p.private_dir } else { dir };
             std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
-            build_download_args(o, info, Some(&cfg))?
+            let mut args = build_download_args(o, info, Some(&cfg))?;
+            if let Some(json) = fresh_info_json(p, &info.id).filter(|_| o.playlist_item == 0 && o.playlist_url.is_empty()) {
+                args.truncate(args.len() - 2); // "--" and the link
+                add(&mut args, &["--load-info-json", &json]);
+            }
+            args
         };
         let mut cmd = self.command();
         cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -979,6 +990,21 @@ pub fn build_download_args(o: &DlOpts, info: &VideoInfo, config_file: Option<&st
         o.playlist_url.clone()
     });
     Ok(a)
+}
+
+fn info_json_path(p: &Prefs, id: &str) -> String {
+    let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    format!("{}/{safe}.info.json", p.temp_dir)
+}
+
+/// The info `video_info` saved for this video, if it is recent enough that its format links still work.
+fn fresh_info_json(p: &Prefs, id: &str) -> Option<String> {
+    if id.is_empty() {
+        return None;
+    }
+    let path = info_json_path(p, id);
+    let age = std::fs::metadata(&path).ok()?.modified().ok()?.elapsed().ok()?;
+    (age < std::time::Duration::from_secs(20 * 60)).then_some(path)
 }
 
 /// Every thumbnail Slint can show, best first. yt-dlp lists the biggest last and the biggest does not always

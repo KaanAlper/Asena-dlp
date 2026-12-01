@@ -1191,6 +1191,9 @@ export component App inherits Window {
 
     // =================== cookie profiles (CookieProfilesPage.kt) ===================
     if root.page == 9: Rectangle {
+        // below the camera cutout: the window draws edge to edge in immersive mode
+        y: root.safe-area-insets.top;
+        height: root.height - root.safe-area-insets.top;
         VerticalLayout {
             HorizontalLayout {
                 height: 64px;
@@ -1352,6 +1355,9 @@ export component App inherits Window {
 
     // =================== running tasks (TaskListPage.kt) ===================
     if root.page == 7: Rectangle {
+        // below the camera cutout: the window draws edge to edge in immersive mode
+        y: root.safe-area-insets.top;
+        height: root.height - root.safe-area-insets.top;
         VerticalLayout {
             HorizontalLayout {
                 height: 64px;
@@ -1396,6 +1402,9 @@ export component App inherits Window {
 
     // =================== task log (TaskLogPage.kt) ===================
     if root.page == 8: Rectangle {
+        // below the camera cutout: the window draws edge to edge in immersive mode
+        y: root.safe-area-insets.top;
+        height: root.height - root.safe-area-insets.top;
         property <string> log-text: root.cmd-log-text;
         changed log-text => {
             log-flick.content-y = min(0px, log-flick.height - log-box.preferred-height);
@@ -1451,6 +1460,9 @@ export component App inherits Window {
 
     // =================== format selection ===================
     if root.page == 6: Rectangle {
+        // below the camera cutout: the window draws edge to edge in immersive mode
+        y: root.safe-area-insets.top;
+        height: root.height - root.safe-area-insets.top;
         VerticalLayout {
             HorizontalLayout {
                 height: 64px;
@@ -1632,6 +1644,9 @@ export component App inherits Window {
 
     // =================== downloads history ===================
     if root.page == 5: Rectangle {
+        // below the camera cutout: the window draws edge to edge in immersive mode
+        y: root.safe-area-insets.top;
+        height: root.height - root.safe-area-insets.top;
         VerticalLayout {
             HorizontalLayout {
                 height: 56px;
@@ -1780,6 +1795,9 @@ export component App inherits Window {
 
     // =================== playlist selection ===================
     if root.page == 4: VerticalLayout {
+        // below the camera cutout: the window draws edge to edge in immersive mode
+        y: root.safe-area-insets.top;
+        height: root.height - root.safe-area-insets.top;
         HorizontalLayout {
             height: 64px;
             padding-left: 4px;
@@ -1859,14 +1877,17 @@ export component App inherits Window {
 
     // =================== home ===================
     if root.page == 0: Rectangle {
+        // below the camera cutout: the window draws edge to edge in immersive mode
+        y: root.safe-area-insets.top;
+        height: root.height - root.safe-area-insets.top;
         VerticalLayout {
             HorizontalLayout {
-                padding-top: 24px;
+                padding-top: 16px;
                 padding-bottom: 8px;
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 8px;
-                height: 80px;
+                height: 72px;
                 IconButton { width: 48px; height: 48px; icon-size: 26px; source: @image-url("icons/m/outlined_settings.svg"); clicked => { root.open-page("settings"); } }
                 Rectangle { }
                 IconButton { width: 48px; height: 48px; icon-size: 26px; source: @image-url("icons/m/outlined_terminal.svg"); clicked => { root.open-page("tasks"); } }
@@ -1904,6 +1925,7 @@ export component App inherits Window {
                                 accepted => { if (root.engine-ready && root.url != "") { root.open-sheet(root.url); } }
                             }
                             if root.url != "": IconButton {
+                                y: (parent.height - self.height) / 2;
                                 source: @image-url("icons/m/outlined_close.svg");
                                 tint: Theme.muted;
                                 clicked => { root.url = ""; }
@@ -2081,6 +2103,9 @@ export component App inherits Window {
 
     // =================== preference lists ===================
     if root.page == 1: VerticalLayout {
+        // below the camera cutout: the window draws edge to edge in immersive mode
+        y: root.safe-area-insets.top;
+        height: root.height - root.safe-area-insets.top;
         LargeBar { title: root.prefs-title; back-clicked => { root.go-back(); } }
         Flickable {
             content-width: self.width;
@@ -2215,6 +2240,9 @@ export component App inherits Window {
 
     // =================== command templates (TemplateListPage.kt) ===================
     if root.page == 2: Rectangle {
+        // below the camera cutout: the window draws edge to edge in immersive mode
+        y: root.safe-area-insets.top;
+        height: root.height - root.safe-area-insets.top;
         VerticalLayout {
             HorizontalLayout {
                 height: 64px;
@@ -2417,6 +2445,9 @@ export component App inherits Window {
 
     // =================== template editor ===================
     if root.page == 3: VerticalLayout {
+        // below the camera cutout: the window draws edge to edge in immersive mode
+        y: root.safe-area-insets.top;
+        height: root.height - root.safe-area-insets.top;
         HorizontalLayout {
             padding: 8px;
             height: 60px;

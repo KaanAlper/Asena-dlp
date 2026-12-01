@@ -131,7 +131,11 @@ export component Field inherits Rectangle {
             wrap: root.multiline ? word-wrap : no-wrap;
             selection-background-color: Theme.accent-dim;
             selection-foreground-color: Theme.on-accent;
-            accepted => { root.accepted(); }
+            accepted => {
+                // Enter on a single-line field submits it: drop the focus so the soft keyboard closes
+                if (!root.multiline) { self.clear-focus(); }
+                root.accepted();
+            }
         }
     }
     if root.text == "" && !root.multiline: Text {

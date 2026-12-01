@@ -103,41 +103,20 @@ mod imp {
         .flatten()
     }
 
-    /// The link the app was opened with or sent (Seal's `Intent.getSharedURL`): the data of a VIEW intent,
-    /// or the text of a SEND intent. The intent is cleared, so each link is returned once.
+    static SHARED: Mutex<Option<String>> = Mutex::new(None);
+
+    /// MainActivity.forwardShared (Seal's `Intent.getSharedURL`) lands here, from onCreate or onNewIntent.
+    #[no_mangle]
+    pub extern "system" fn Java_dev_asena_dlp_Notifier_nativeShared(mut env: JNIEnv, _class: JClass, text: JString) {
+        if let Ok(t) = env.get_string(&text) {
+            *SHARED.lock().unwrap() = Some(t.into());
+        }
+    }
+
+    /// The link the app was opened with or sent: the data of a VIEW intent or the text of a SEND intent.
+    /// Each link is returned once.
     pub fn take_shared_text() -> Option<String> {
-        with_env(|env, act| {
-            let intent = env.call_method(act, "getIntent", "()Landroid/content/Intent;", &[])?.l()?;
-            if intent.is_null() {
-                return Ok(None);
-            }
-            let action = env.call_method(&intent, "getAction", "()Ljava/lang/String;", &[])?.l()?;
-            if action.is_null() {
-                return Ok(None);
-            }
-            let action = rust_string(env, action)?;
-            let out = match action.as_str() {
-                "android.intent.action.VIEW" => {
-                    let d = env.call_method(&intent, "getDataString", "()Ljava/lang/String;", &[])?.l()?;
-                    if d.is_null() { None } else { Some(rust_string(env, d)?) }
-                }
-                "android.intent.action.SEND" => {
-                    let key = jstr(env, "android.intent.extra.TEXT")?;
-                    let t = env
-                        .call_method(&intent, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;", &[JValue::Object(&key)])?
-                        .l()?;
-                    if t.is_null() { None } else { Some(rust_string(env, t)?) }
-                }
-                _ => None,
-            };
-            if out.is_some() {
-                // setIntent(new Intent()): the same link is not handled twice
-                let empty = env.new_object("android/content/Intent", "()V", &[])?;
-                env.call_method(act, "setIntent", "(Landroid/content/Intent;)V", &[JValue::Object(&empty)])?;
-            }
-            Ok(out)
-        })
-        .flatten()
+        SHARED.lock().unwrap().take()
     }
 
     pub fn storage_ok() -> bool {
