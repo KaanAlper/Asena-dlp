@@ -20,6 +20,10 @@ export global Theme {
     in-out property <color> tertiary-container: #474747;
     in-out property <color> secondary-container: #474747;
     in-out property <color> on-secondary-container: #e2e2e2;
+    in-out property <color> primary-fixed: #e2e2e2;
+    in-out property <color> on-primary-fixed: #1b1b1b;
+    in-out property <color> tertiary-fixed: #e2e2e2;
+    in-out property <color> on-tertiary-fixed: #1b1b1b;
     in-out property <color> action-bg: #000000ad;
     in-out property <color> action-fg: #e2e2e2;
     in-out property <color> outline: #919191;
@@ -45,6 +49,7 @@ export struct TaskItem {
     state: int,
     thumb: image,
     has-thumb: bool,
+    is-audio: bool,
 }
 
 export struct PlaylistEntry {

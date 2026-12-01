@@ -149,8 +149,18 @@ pub struct Scheme {
     pub surface_container: u32,
     pub surface_container_high: u32,
     pub surface_container_highest: u32,
-    pub on_secondary_fixed: u32,
+    pub primary_fixed: u32,
+    pub primary_fixed_dim: u32,
+    pub on_primary_fixed: u32,
+    pub on_primary_fixed_variant: u32,
     pub secondary_fixed: u32,
+    pub secondary_fixed_dim: u32,
+    pub on_secondary_fixed: u32,
+    pub on_secondary_fixed_variant: u32,
+    pub tertiary_fixed: u32,
+    pub tertiary_fixed_dim: u32,
+    pub on_tertiary_fixed: u32,
+    pub on_tertiary_fixed_variant: u32,
 }
 
 /// `dynamicColorScheme(isLight)` for a seed colour and a palette style.
@@ -212,8 +222,18 @@ fn build(
             surface_container: n1(94.0),
             surface_container_high: n1(92.0),
             surface_container_highest: n1(90.0),
-            on_secondary_fixed: a2(10.0),
+            primary_fixed: a1(90.0),
+            primary_fixed_dim: a1(80.0),
+            on_primary_fixed: a1(10.0),
+            on_primary_fixed_variant: a1(30.0),
             secondary_fixed: a2(90.0),
+            secondary_fixed_dim: a2(80.0),
+            on_secondary_fixed: a2(10.0),
+            on_secondary_fixed_variant: a2(30.0),
+            tertiary_fixed: a3(90.0),
+            tertiary_fixed_dim: a3(80.0),
+            on_tertiary_fixed: a3(10.0),
+            on_tertiary_fixed_variant: a3(30.0),
         }
     } else {
         Scheme {
@@ -237,8 +257,18 @@ fn build(
             surface_container: n1(12.0),
             surface_container_high: n1(17.0),
             surface_container_highest: n1(22.0),
-            on_secondary_fixed: a2(10.0),
+            primary_fixed: a1(90.0),
+            primary_fixed_dim: a1(80.0),
+            on_primary_fixed: a1(10.0),
+            on_primary_fixed_variant: a1(30.0),
             secondary_fixed: a2(90.0),
+            secondary_fixed_dim: a2(80.0),
+            on_secondary_fixed: a2(10.0),
+            on_secondary_fixed_variant: a2(30.0),
+            tertiary_fixed: a3(90.0),
+            tertiary_fixed_dim: a3(80.0),
+            on_tertiary_fixed: a3(10.0),
+            on_tertiary_fixed_variant: a3(30.0),
         }
     };
     // Theme.kt: high contrast on a dark theme turns the surfaces black
@@ -301,5 +331,15 @@ mod tests {
     fn high_contrast_makes_black_surfaces() {
         let s = scheme(DEFAULT_SEED, STYLE_TONAL_SPOT, false, true);
         assert_eq!(s.surface_container, 0xFF00_0000);
+    }
+
+    #[test]
+    fn fixed_roles_stay_constant_across_light_and_dark() {
+        let l = scheme(DEFAULT_SEED, STYLE_TONAL_SPOT, true, false);
+        let d = scheme(DEFAULT_SEED, STYLE_TONAL_SPOT, false, false);
+        assert_eq!(l.primary_fixed, d.primary_fixed);
+        assert_eq!(l.on_primary_fixed, d.on_primary_fixed);
+        assert_eq!(l.tertiary_fixed, d.tertiary_fixed);
+        assert_eq!(l.on_tertiary_fixed, d.on_tertiary_fixed);
     }
 }

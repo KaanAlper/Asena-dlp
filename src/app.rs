@@ -186,10 +186,52 @@ fn with_task(ui: &App, id: i32, f: impl FnOnce(&mut TaskItem)) {
             if t.id == id {
                 f(&mut t);
                 m.set_row_data(i, t);
+                refresh_queue_summary(ui);
                 return;
             }
         }
     }
+}
+
+fn task_matches_filter(state: i32, filter: i32) -> bool {
+    match filter {
+        0 => true,
+        1 => state == RUNNING || state == ENQUEUED || state == FETCHING,
+        2 => state == FAILED || state == CANCELED,
+        3 => state == DONE,
+        _ => true,
+    }
+}
+
+/// DownloadPageV2.kt `SubHeader` plural text (`video_count` / `audio_count`).
+fn format_queue_summary(videos: usize, audios: usize) -> String {
+    let mut s = String::new();
+    if videos > 0 {
+        s.push_str(&format!("{} {}", videos, if videos == 1 { "video" } else { "videos" }));
+        if audios > 0 {
+            s.push_str(", ");
+        }
+    }
+    if audios > 0 {
+        s.push_str(&format!("{} {}", audios, if audios == 1 { "audio" } else { "audios" }));
+    }
+    s
+}
+
+fn refresh_queue_summary(ui: &App) {
+    let filter = ui.get_filter();
+    let m = ui.get_tasks();
+    let mut videos = 0usize;
+    let mut audios = 0usize;
+    for i in 0..m.row_count() {
+        if let Some(t) = m.row_data(i) {
+            if task_matches_filter(t.state, filter) {
+                if t.is_audio { audios += 1; } else { videos += 1; }
+            }
+        }
+    }
+    ui.set_queue_visible_count((videos + audios) as i32);
+    ui.set_queue_summary(format_queue_summary(videos, audios).into());
 }
 
 fn toast(ui: &App, msg: &str) {
@@ -685,6 +727,10 @@ fn apply_theme(ui: &App, st: &Settings) {
     t.set_tertiary_container(col(sc.tertiary_container));
     t.set_secondary_container(col(sc.secondary_container));
     t.set_on_secondary_container(col(sc.on_secondary_container));
+    t.set_primary_fixed(col(sc.primary_fixed));
+    t.set_on_primary_fixed(col(sc.on_primary_fixed));
+    t.set_tertiary_fixed(col(sc.tertiary_fixed));
+    t.set_on_tertiary_fixed(col(sc.on_tertiary_fixed));
     t.set_action_bg(col((sc.on_secondary_fixed & 0x00FF_FFFF) | 0xAD00_0000));
     t.set_action_fg(col(sc.secondary_fixed));
     t.set_outline(col(sc.outline));
@@ -722,7 +768,6 @@ fn radio(key: &str, title: &str, on: bool) -> PrefItem {
 
 fn show_page(ui: &App, sh: &Shared) {
     let top = sh.nav.lock().unwrap().last().cloned().unwrap_or_else(|| "home".into());
-    ui.set_current_route(top.clone().into());
     match top.as_str() {
         "home" => ui.set_page(0),
         "templates" => {
@@ -952,11 +997,12 @@ fn preview(ui: &App, sh: &Sh) {
         Ok("history") => ui.invoke_hist_open(),
         Ok("tasks") => {
             let rows = vec![
-                TaskItem { id: 1, title: "Sample running download".into(), uploader: "Some Channel".into(), duration: "3:42".into(), detail: "Downloading · 42.0% · 2.1MiB/s · ETA 00:12".into(), progress: 0.42, state: RUNNING, thumb: Image::default(), has_thumb: false },
-                TaskItem { id: 2, title: "Finished one".into(), uploader: "Other".into(), duration: "10:01".into(), detail: "Finished".into(), progress: 1.0, state: DONE, thumb: Image::default(), has_thumb: false },
-                TaskItem { id: 3, title: "Failed one".into(), uploader: "".into(), duration: "".into(), detail: "Video unavailable".into(), progress: 0.1, state: FAILED, thumb: Image::default(), has_thumb: false },
+                TaskItem { id: 1, title: "Sample running download".into(), uploader: "Some Channel".into(), duration: "3:42".into(), detail: "Downloading · 42.0% · 2.1MiB/s · ETA 00:12".into(), progress: 0.42, state: RUNNING, thumb: Image::default(), has_thumb: false, is_audio: false },
+                TaskItem { id: 2, title: "Finished one".into(), uploader: "Other".into(), duration: "10:01".into(), detail: "Finished".into(), progress: 1.0, state: DONE, thumb: Image::default(), has_thumb: false, is_audio: true },
+                TaskItem { id: 3, title: "Failed one".into(), uploader: "".into(), duration: "".into(), detail: "Video unavailable".into(), progress: 0.1, state: FAILED, thumb: Image::default(), has_thumb: false, is_audio: false },
             ];
             ui.set_tasks(model(rows));
+            refresh_queue_summary(ui);
         }
         _ => {}
     }
@@ -988,22 +1034,6 @@ fn wire_theme(ui: &App, sh: &Sh) {
 fn wire_navigation(ui: &App, sh: &Sh) {
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_open_page(move |id| push_page(&weak.unwrap(), &s, &id));
-    let (weak, s) = (ui.as_weak(), sh.clone());
-    ui.on_drawer_nav(move |dest| {
-        let ui = weak.unwrap();
-        let dest = dest.to_string();
-        if dest == "home" {
-            *s.nav.lock().unwrap() = vec!["home".into()];
-            show_page(&ui, &s);
-            return;
-        }
-        if dest == "downloads" {
-            ui.invoke_hist_open();
-            return;
-        }
-        *s.nav.lock().unwrap() = vec!["home".into(), dest];
-        show_page(&ui, &s);
-    });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_go_back(move || {
         let ui = weak.unwrap();
@@ -1885,6 +1915,7 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>, items: Optio
             path_file: sh.data.join("tmp").join(format!("task-{id}.txt")).to_string_lossy().into_owned(),
         };
         let _ = std::fs::remove_file(&opts.path_file);
+        let is_audio = opts.prefs.extract_audio;
         sh.opts.lock().unwrap().insert(id, opts);
         let base = info.as_ref().map(|i| i.title.clone()).unwrap_or_default();
         let title = match (item, base.is_empty()) {
@@ -1906,6 +1937,7 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>, items: Optio
                 state: ENQUEUED,
                 has_thumb: thumb.is_some(),
                 thumb: thumb.clone().unwrap_or_default(),
+                is_audio,
             },
         );
         sh.states.lock().unwrap().insert(id, DState::Idle);
@@ -1943,6 +1975,7 @@ struct Backup {
 }
 
 fn save_backup(sh: &Shared, ui: &App) {
+    refresh_queue_summary(ui);
     let m = ui.get_tasks();
     let rows: Vec<TaskItem> = (0..m.row_count()).filter_map(|i| m.row_data(i)).collect();
     let order = sh.order.lock().unwrap().clone();
@@ -1986,6 +2019,7 @@ fn restore_backup(ui: &App, sh: &Sh) {
         sh.next_id.fetch_max(b.id + 1, Ordering::SeqCst);
         sh.order.lock().unwrap().push(b.id);
         sh.states.lock().unwrap().insert(b.id, st);
+        let is_audio = b.opts.prefs.extract_audio;
         sh.opts.lock().unwrap().insert(b.id, b.opts);
         sh.meta.lock().unwrap().insert(b.id, Meta { url: b.url, title: b.title.clone(), uploader: b.uploader.clone() });
         if let Some(i) = b.info {
@@ -2001,8 +2035,10 @@ fn restore_backup(ui: &App, sh: &Sh) {
             state: ui_state,
             thumb: Image::default(),
             has_thumb: false,
+            is_audio,
         });
     }
+    refresh_queue_summary(ui);
 }
 
 fn task_title(sh: &Shared, id: i32) -> String {
@@ -2734,6 +2770,7 @@ fn enqueue_with_formats(ui: &App, sh: &Sh, c: FormatCtx) {
     };
     let title = if c.title.is_empty() { c.info.title.clone() } else { c.title.clone() };
     let uploader = c.info.uploader.clone().or(c.info.channel.clone()).unwrap_or_default();
+    let is_audio = opts.prefs.extract_audio;
     sh.opts.lock().unwrap().insert(id, opts);
     sh.meta.lock().unwrap().insert(id, Meta { url: c.url.clone(), title: title.clone(), uploader: uploader.clone() });
     sh.infos.lock().unwrap().insert(id, c.info.clone());
@@ -2754,6 +2791,7 @@ fn enqueue_with_formats(ui: &App, sh: &Sh, c: FormatCtx) {
                 state: ENQUEUED,
                 has_thumb: thumb.is_some(),
                 thumb: thumb.unwrap_or_default(),
+                is_audio,
             },
         );
     }
@@ -3271,6 +3309,62 @@ fn wire_tasks(ui: &App, sh: &Sh) {
                 s.meta.lock().unwrap().remove(&id);
                 save_backup(&s, &ui);
             }
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_filter_changed(move || {
+        let ui = weak.unwrap();
+        refresh_queue_summary(&ui);
+    });
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_queue_action(move |act| {
+        let ui = weak.unwrap();
+        let act = act.to_string();
+        match act.as_str() {
+            "cancel_all" => {
+                let ids: Vec<i32> = s
+                    .states
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, st)| st.is_working())
+                    .map(|(id, _)| *id)
+                    .collect();
+                for id in ids {
+                    cancel_task(&s, &ui.as_weak(), id);
+                }
+            }
+            "clear_done" | "clear_inactive" => {
+                let remove_all_inactive = act == "clear_inactive";
+                let m = ui.get_tasks();
+                let mut remove_ids = Vec::new();
+                for i in 0..m.row_count() {
+                    if let Some(t) = m.row_data(i) {
+                        let drop_it = if remove_all_inactive {
+                            t.state == DONE || t.state == FAILED || t.state == CANCELED
+                        } else {
+                            t.state == DONE
+                        };
+                        if drop_it {
+                            remove_ids.push(t.id);
+                        }
+                    }
+                }
+                if let Some(vm) = m.as_any().downcast_ref::<VecModel<TaskItem>>() {
+                    for id in &remove_ids {
+                        if let Some(i) = (0..vm.row_count()).find(|&i| vm.row_data(i).map(|t| t.id == *id).unwrap_or(false)) {
+                            vm.remove(i);
+                        }
+                        s.states.lock().unwrap().remove(id);
+                        s.order.lock().unwrap().retain(|t| t != id);
+                        s.infos.lock().unwrap().remove(id);
+                        s.opts.lock().unwrap().remove(id);
+                        s.meta.lock().unwrap().remove(id);
+                    }
+                }
+                save_backup(&s, &ui);
+            }
+            _ => {}
         }
     });
 }
@@ -4848,5 +4942,15 @@ mod tests {
         let raw = "first https://a.com/1 and https://b.com/2 then https://a.com/1 again";
         assert_eq!(dedup_urls(raw), vec!["https://a.com/1", "https://b.com/2"]);
         assert!(dedup_urls("nothing here").is_empty());
+    }
+
+    #[test]
+    fn queue_summary_plurals_match_seal() {
+        assert_eq!(format_queue_summary(0, 0), "");
+        assert_eq!(format_queue_summary(1, 0), "1 video");
+        assert_eq!(format_queue_summary(3, 0), "3 videos");
+        assert_eq!(format_queue_summary(0, 1), "1 audio");
+        assert_eq!(format_queue_summary(0, 2), "2 audios");
+        assert_eq!(format_queue_summary(2, 1), "2 videos, 1 audio");
     }
 }

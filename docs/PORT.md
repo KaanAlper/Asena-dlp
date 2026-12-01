@@ -36,7 +36,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [~] `ui/component/PreferenceItems.kt` (855 lines) — items done, caution/hint cards not
 - [ ] `ui/component/SearchBar.kt` (94 lines)
 - [ ] `ui/component/SegementedButton.kt` (34 lines)
-- [ ] `ui/component/SelectionGroup.kt` (207 lines)
+- [x] `ui/component/SelectionGroup.kt` (207 lines)
 - [ ] `ui/component/SettingItem.kt` (67 lines)
 - [ ] `ui/component/SponsorItem.kt` (93 lines)
 - [ ] `ui/component/TextField.kt` (243 lines)
@@ -58,11 +58,11 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [x] `ui/page/downloadv2/configure/FormatPage.kt` (1089 lines) — suggested/audio/video cards, subtitles, rename, draggable VideoRangeSlider + VideoClipDialog, split by chapter bar, thumbnail preview dialog, abs_hint done
 - [~] `ui/page/downloadv2/configure/InputUrlDialog.kt` (548 lines) — InputUrlPage, Paste URL / Select from N links / Saved links chips, URLSelectionDialog (Select all + checkboxes), SavedUrlDialogImpl (radio + delete button instead of swipe-to-dismiss)
 - [x] `ui/page/downloadv2/configure/PlaylistSelectionPage.kt` (390 lines)
-- [ ] `ui/page/downloadv2/DownloadPageV2.kt` (815 lines)
+- [x] `ui/page/downloadv2/DownloadPageV2.kt` (815 lines) — SelectionGroup filter pills, SubHeader video/audio plural counts + grid/list toggle + queue menu, empty placeholder, expanded FAB on wide windows (no vector illustration or collapsing top-bar nested scroll)
 - [ ] `ui/page/downloadv2/TopBarNestedScrollConnection.kt` (95 lines)
 - [x] `ui/page/downloadv2/VideoCardV2.kt` (666 lines)
 - [x] `ui/page/download/VideoSectionSlider.kt` (365 lines)
-- [x] `ui/page/NavigationDrawer.kt` (430 lines) — modal drawer + wide-window NavigationRail (`>= 720px`) done (Seal-only Sponsor left out)
+- [ ] `ui/page/NavigationDrawer.kt` (430 lines) — intentionally omitted; Asena keeps Seal 1.x's direct top-bar navigation (`Settings`, `Custom command`, `Downloads`) instead of a side drawer/rail
 - [x] `ui/page/settings/about/AboutPage.kt` (267 lines) — Seal-only Sponsor/Telegram/Matrix rows left out
 - [~] `ui/page/settings/about/CreditsPage.kt` (138 lines) — list ported, illustration not
 - [ ] `ui/page/settings/about/SponsorPage.kt` (511 lines)
@@ -105,7 +105,7 @@ Every Seal source file that carries UI, behaviour or algorithm. `[x]` = ported f
 - [ ] `ui/svg/drawablevectors/VideoFiles.kt` (511 lines)
 - [ ] `ui/svg/drawablevectors/VideoSteaming.kt` (592 lines)
 - [ ] `ui/svg/VectorPreviews.kt` (47 lines)
-- [~] `ui/theme/ColorScheme.kt` (181 lines) — fixed colour roles partly
+- [x] `ui/theme/ColorScheme.kt` (181 lines) — full Material 3 scheme including all fixed colour roles (`primaryFixed`, `secondaryFixed`, `tertiaryFixed` + dim/on variants)
 - [ ] `ui/theme/Shape.kt` (5 lines)
 - [x] `ui/theme/Theme.kt` (100 lines)
 - [ ] `ui/theme/Type.kt` (35 lines)
