@@ -266,6 +266,8 @@ mod imp {
     }
 
     static CANCELS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+    static COOKIE_RES: Mutex<Option<(String, String)>> = Mutex::new(None);
+    static DIR_PICKED: Mutex<Option<(String, String)>> = Mutex::new(None);
 
     /// The notification's Cancel button (ActionReceiver.java) lands here.
     #[no_mangle]
@@ -273,8 +275,125 @@ mod imp {
         CANCELS.lock().unwrap().push(id);
     }
 
+    /// CookieWebViewActivity returns captured Netscape cookies here.
+    #[no_mangle]
+    pub extern "system" fn Java_dev_asena_dlp_Notifier_nativeCookies(
+        mut env: JNIEnv,
+        _class: JClass,
+        url: JString,
+        netscape: JString,
+    ) {
+        let u: String = env.get_string(&url).map(|s| s.into()).unwrap_or_default();
+        let c: String = env.get_string(&netscape).map(|s| s.into()).unwrap_or_default();
+        *COOKIE_RES.lock().unwrap() = Some((u, c));
+    }
+
+    /// MainActivity SAF folder picker returns resolved directory path here.
+    #[no_mangle]
+    pub extern "system" fn Java_dev_asena_dlp_Notifier_nativeDirPicked(
+        mut env: JNIEnv,
+        _class: JClass,
+        key: JString,
+        path: JString,
+    ) {
+        let k: String = env.get_string(&key).map(|s| s.into()).unwrap_or_default();
+        let p: String = env.get_string(&path).map(|s| s.into()).unwrap_or_default();
+        *DIR_PICKED.lock().unwrap() = Some((k, p));
+    }
+
     pub fn take_cancels() -> Vec<i32> {
         std::mem::take(&mut *CANCELS.lock().unwrap())
+    }
+
+    pub fn take_cookie_result() -> Option<(String, String)> {
+        COOKIE_RES.lock().unwrap().take()
+    }
+
+    pub fn take_dir_picked() -> Option<(String, String)> {
+        DIR_PICKED.lock().unwrap().take()
+    }
+
+    pub fn is_metered_network() -> bool {
+        with_env(|env, act| {
+            let svc = jstr(env, "connectivity")?;
+            let cm = env
+                .call_method(act, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&svc)])?
+                .l()?;
+            if cm.is_null() {
+                return Ok(false);
+            }
+            env.call_method(&cm, "isActiveNetworkMetered", "()Z", &[])?.z()
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn battery_optimization_needed() -> bool {
+        with_env(|env, act| {
+            let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+            if sdk < 23 {
+                return Ok(false);
+            }
+            let svc = jstr(env, "power")?;
+            let pm = env
+                .call_method(act, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&svc)])?
+                .l()?;
+            if pm.is_null() {
+                return Ok(false);
+            }
+            let pkg = package_name(env, act)?;
+            let jpkg = jstr(env, &pkg)?;
+            let ignoring = env
+                .call_method(&pm, "isIgnoringBatteryOptimizations", "(Ljava/lang/String;)Z", &[JValue::Object(&jpkg)])?
+                .z()?;
+            Ok(!ignoring)
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn request_ignore_battery_optimization() {
+        with_env(|env, act| settings_intent(env, act, "android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"));
+    }
+
+    pub fn open_cookie_webview(url: &str) -> bool {
+        with_env(|env, act| {
+            let cls = app_class(env, act, "dev.asena.dlp.CookieWebViewActivity")?;
+            let intent = env.new_object(
+                "android/content/Intent",
+                "(Landroid/content/Context;Ljava/lang/Class;)V",
+                &[JValue::Object(act), JValue::Object(&cls)],
+            )?;
+            let key = jstr(env, "url")?;
+            let val = jstr(env, url)?;
+            env.call_method(
+                &intent,
+                "putExtra",
+                "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+                &[JValue::Object(&key), JValue::Object(&val)],
+            )?;
+            start(env, act, &intent, NEW_TASK)?;
+            Ok(true)
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn pick_directory(key: &str) -> bool {
+        with_env(|env, act| {
+            let jk = jstr(env, key)?;
+            env.call_method(act, "pickDirectory", "(Ljava/lang/String;)V", &[JValue::Object(&jk)])?;
+            Ok(true)
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn system_language() -> String {
+        with_env(|env, _| {
+            let loc = env
+                .call_static_method("java/util/Locale", "getDefault", "()Ljava/util/Locale;", &[])?
+                .l()?;
+            let lang = env.call_method(&loc, "getLanguage", "()Ljava/lang/String;", &[])?.l()?;
+            rust_string(env, lang)
+        })
+        .unwrap_or_else(|| "en".into())
     }
 
     fn notifier<R>(f: impl FnOnce(&mut JNIEnv, &JObject, JClass) -> jni::errors::Result<R>) -> Option<R> {
@@ -418,6 +537,9 @@ mod imp {
 mod imp {
     use super::*;
     use std::process::{Command, Stdio};
+    use std::sync::Mutex;
+
+    static DIR_PICKED: Mutex<Option<(String, String)>> = Mutex::new(None);
 
     #[allow(dead_code)]
     pub fn native_lib_dir() -> Option<PathBuf> {
@@ -431,6 +553,46 @@ mod imp {
     }
     pub fn take_cancels() -> Vec<i32> {
         Vec::new()
+    }
+    pub fn take_cookie_result() -> Option<(String, String)> {
+        None
+    }
+    pub fn take_dir_picked() -> Option<(String, String)> {
+        DIR_PICKED.lock().unwrap().take()
+    }
+    pub fn is_metered_network() -> bool {
+        false
+    }
+    pub fn battery_optimization_needed() -> bool {
+        false
+    }
+    pub fn request_ignore_battery_optimization() {}
+    pub fn open_cookie_webview(_url: &str) -> bool {
+        false
+    }
+    pub fn pick_directory(key: &str) -> bool {
+        let key = key.to_string();
+        std::thread::spawn(move || {
+            let pick = Command::new("zenity")
+                .args(["--file-selection", "--directory", "--title=Select folder"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .or_else(|| {
+                    Command::new("kdialog")
+                        .args(["--getexistingdirectory", "."])
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                });
+            if let Some(out) = pick {
+                let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !path.is_empty() {
+                    *DIR_PICKED.lock().unwrap() = Some((key, path));
+                }
+            }
+        });
+        true
     }
     pub fn notifications_init() {}
     pub fn notifications_permitted() -> bool {
@@ -463,12 +625,27 @@ mod imp {
             .map_err(|e| e.to_string())
     }
     pub fn paste_text() -> Option<String> {
-        let out = Command::new("wl-paste").arg("--no-newline").output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        let out = Command::new("wl-paste")
+            .arg("--no-newline")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .or_else(|| {
+                Command::new("xclip")
+                    .args(["-o", "-selection", "clipboard"])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+            })?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
     }
     pub fn copy_text(text: &str) {
         use std::io::Write;
-        if let Ok(mut c) = Command::new("wl-copy").stdin(Stdio::piped()).spawn() {
+        let child = Command::new("wl-copy")
+            .stdin(Stdio::piped())
+            .spawn()
+            .or_else(|_| Command::new("xclip").args(["-i", "-selection", "clipboard"]).stdin(Stdio::piped()).spawn());
+        if let Ok(mut c) = child {
             if let Some(mut i) = c.stdin.take() {
                 let _ = i.write_all(text.as_bytes());
             }
@@ -476,6 +653,11 @@ mod imp {
     }
     pub fn install_apk(path: &Path) -> Result<(), String> {
         Err(format!("Installing is Android only. The file is at {}", path.display()))
+    }
+    pub fn system_language() -> String {
+        std::env::var("LC_ALL")
+            .or_else(|_| std::env::var("LANG"))
+            .unwrap_or_else(|_| "en".into())
     }
 }
 

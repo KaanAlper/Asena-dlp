@@ -44,6 +44,10 @@ public final class Notifier {
 
     /** Implemented in Rust: the notification's Cancel button asks the queue to cancel a task. */
     public static native void nativeCancel(int taskId);
+    /** Implemented in Rust: CookieWebViewActivity returns captured Netscape cookies. */
+    public static native void nativeCookies(String url, String netscape);
+    /** Implemented in Rust: MainActivity SAF folder picker returns resolved directory path. */
+    public static native void nativeDirPicked(String key, String path);
 
     private static NotificationManager nm(Context c) {
         return (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);

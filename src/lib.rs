@@ -12,6 +12,7 @@ pub mod text;
 pub mod queue;
 pub mod history;
 pub mod formats;
+pub mod i18n;
 
 mod icons {
     include!(concat!(env!("OUT_DIR"), "/icons.rs"));

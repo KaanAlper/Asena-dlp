@@ -5,7 +5,7 @@ use crate::queue::{self, Action, DState};
 use crate::settings::{self, template_has, template_toggle, CookieProfile, Kind, Settings, Template, DEFS};
 use crate::history::{self, Entry, Filter, History};
 use crate::formats::Selection;
-use crate::{platform, text, theme, update, App, ActionInfoRow, CmdTaskItem, CookieProfileItem, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, UrlCheckItem, APP_VERSION};
+use crate::{i18n, platform, text, theme, update, App, ActionInfoRow, CmdTaskItem, CookieProfileItem, FormatCell, FormatLine, SubChip, HistoryRow, PlaylistEntry, PrefItem, ShortcutItem, SwatchItem, TaskItem, TemplateItem, Theme, L, UrlCheckItem, APP_VERSION};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -161,6 +161,7 @@ struct Shared {
     clip_urls: Mutex<Vec<(String, bool)>>,
     saved_sel: Mutex<Option<usize>>,
     tpl_checked: Mutex<std::collections::HashSet<u32>>,
+    metered_once: std::sync::atomic::AtomicBool,
 }
 
 impl Shared {
@@ -203,19 +204,45 @@ fn task_matches_filter(state: i32, filter: i32) -> bool {
     }
 }
 
-/// DownloadPageV2.kt `SubHeader` plural text (`video_count` / `audio_count`).
+#[cfg(test)]
 fn format_queue_summary(videos: usize, audios: usize) -> String {
-    let mut s = String::new();
-    if videos > 0 {
-        s.push_str(&format!("{} {}", videos, if videos == 1 { "video" } else { "videos" }));
-        if audios > 0 {
-            s.push_str(", ");
-        }
-    }
-    if audios > 0 {
-        s.push_str(&format!("{} {}", audios, if audios == 1 { "audio" } else { "audios" }));
-    }
-    s
+    i18n::format_queue_summary("en", videos, audios)
+}
+
+fn active_lang(st: &Settings) -> &'static str {
+    i18n::resolve(&st.get("language"), &platform::system_language())
+}
+
+fn apply_language(ui: &App, st: &Settings) {
+    let lang = active_lang(st);
+    let t = |s: &'static str| i18n::tr(lang, s);
+    let l = ui.global::<L>();
+    l.set_video_link(t("Video link").into());
+    l.set_download(t("Download").into());
+    l.set_all(t("All").into());
+    l.set_downloading(t("Downloading").into());
+    l.set_canceled(t("Canceled").into());
+    l.set_finished(t("Finished").into());
+    l.set_empty_title(t("You'll find your downloads here").into());
+    l.set_empty_hint(t("Tap on the download button or share a video link to this app to start a download").into());
+    l.set_cancel(t("Cancel").into());
+    l.set_confirm(t("Confirm").into());
+    l.set_save(t("Save").into());
+    l.set_discard(t("Discard").into());
+    l.set_select_all(t("Select all").into());
+    l.set_downloads(t("Downloads").into());
+    l.set_format_selection(t("Format selection").into());
+    l.set_download_playlist(t("Download playlist").into());
+    l.set_cookies(t("Cookies").into());
+    l.set_log(t("Log").into());
+    l.set_cancel_all(t("Cancel all").into());
+    l.set_remove_finished(t("Remove finished").into());
+    l.set_clear_inactive(t("Clear inactive").into());
+    l.set_browse_folder(t("Browse folder").into());
+    l.set_battery_title(t("Battery configuration").into());
+    l.set_battery_desc(t("Disable battery optimizations to keep downloads running in the background").into());
+    l.set_update_avail(t("New version available").into());
+    l.set_no_media(t("No downloaded media").into());
 }
 
 fn refresh_queue_summary(ui: &App) {
@@ -231,7 +258,8 @@ fn refresh_queue_summary(ui: &App) {
         }
     }
     ui.set_queue_visible_count((videos + audios) as i32);
-    ui.set_queue_summary(format_queue_summary(videos, audios).into());
+    let lang = if ui.global::<L>().get_all() == "Tümü" { "tr" } else { "en" };
+    ui.set_queue_summary(i18n::format_queue_summary(lang, videos, audios).into());
 }
 
 fn toast(ui: &App, msg: &str) {
@@ -436,10 +464,12 @@ fn interaction_rows(st: &Settings) -> Vec<PrefItem> {
 fn look_rows(st: &Settings) -> Vec<PrefItem> {
     let mode = st.get("dark_theme");
     let dark = mode != "Off";
+    let lang_setting = st.get("language");
+    let lang = active_lang(st);
     vec![
         row("dynamic_color", 1, "Dynamic color", "Apply colors from wallpapers to the app theme", dynamic_on(st), "outlined_colorize", true),
         row("dark_theme", 8, "Dark theme", &mode, dark, if dark { "outlined_dark_mode" } else { "outlined_light_mode" }, true),
-        row("language", 4, "Display language", "English", false, "outlined_translate", true),
+        row("language", 4, "Display language", i18n::display_name(&lang_setting, lang), false, "outlined_translate", true),
     ]
 }
 
@@ -623,7 +653,13 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
         return v;
     }
     if page == "languages" {
-        return vec![radio("radio:English", "English", true)];
+        let cur = st.get("language");
+        let cur = if cur.is_empty() { "system" } else { cur.as_str() };
+        let lang = active_lang(&st);
+        return i18n::LANGUAGES
+            .iter()
+            .map(|(code, label)| radio(&format!("radio:{code}"), i18n::tr(lang, label), *code == cur))
+            .collect();
     }
     match page {
         "general" => return general_rows(sh, &st),
@@ -790,6 +826,8 @@ fn show_page(ui: &App, sh: &Shared) {
             ui.set_page(9);
         }
         id => {
+            ui.set_settings_header(id == "settings");
+            ui.set_battery_hint(id == "settings" && platform::battery_optimization_needed());
             ui.set_look_header(id == "look");
             ui.set_trouble_header(id == "trouble");
             if id == "look" {
@@ -797,8 +835,24 @@ fn show_page(ui: &App, sh: &Shared) {
                 ui.set_swatches(swatch_rows(&st));
                 ui.set_sample_index((std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 4) as i32);
             }
-            ui.set_prefs_title(page_title(id).into());
-            ui.set_prefs(model(pref_items(sh, id)));
+            let lang = active_lang(&sh.settings.lock().unwrap());
+            ui.set_prefs_title(i18n::tr(lang, page_title(id)).into());
+            let mut items = pref_items(sh, id);
+            if lang != "en" {
+                for it in &mut items {
+                    let t = it.title.to_string();
+                    let d = it.desc.to_string();
+                    let nt = i18n::tr(lang, &t);
+                    if nt != t {
+                        it.title = nt.into();
+                    }
+                    let nd = i18n::tr(lang, &d);
+                    if nd != d {
+                        it.desc = nd.into();
+                    }
+                }
+            }
+            ui.set_prefs(model(items));
             ui.set_page(1);
         }
     }
@@ -903,11 +957,13 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         clip_urls: Mutex::new(Vec::new()),
         saved_sel: Mutex::new(None),
         tpl_checked: Mutex::new(std::collections::HashSet::new()),
+        metered_once: std::sync::atomic::AtomicBool::new(false),
     });
 
     platform::notifications_init();
     let ui = App::new().expect("window");
     apply_theme(&ui, &settings);
+    apply_language(&ui, &settings);
     ui.set_grid_view(settings.on("grid_view"));
     let welcome = settings.get("welcome_dialog").parse::<i32>().unwrap_or(1);
     if welcome > 0 {
@@ -947,6 +1003,26 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
             let Some(ui) = weak.upgrade() else { return };
             for id in platform::take_cancels() {
                 cancel_task(&cancel_sh, &weak, id);
+            }
+            if let Some((u, c)) = platform::take_cookie_result() {
+                if !u.is_empty() {
+                    ui.set_cookie_edit_url(u.into());
+                }
+                if !c.is_empty() {
+                    ui.set_cookie_edit_content(c.into());
+                    toast(&ui, "Cookies captured");
+                }
+            }
+            if let Some((k, p)) = platform::take_dir_picked() {
+                if matches!(k.as_str(), "video_dir" | "audio_dir" | "custom_dir") {
+                    cancel_sh.settings.lock().unwrap().set(&k, p.clone());
+                    cancel_sh.save();
+                    if ui.get_text_open() {
+                        ui.set_text_value(p.into());
+                    }
+                    refresh_prefs(&ui, &cancel_sh);
+                    toast(&ui, "Folder updated");
+                }
             }
             if let Some(raw) = platform::take_shared_text() {
                 match text::url_from_shared(&raw) {
@@ -1588,6 +1664,12 @@ fn wire_sheet(ui: &App, sh: &Sh) {
 
 /// The three buttons of `ActionButtons`: save the config, then Start (command), Continue (fetch) or Download.
 fn sheet_go(ui: &App, s: &Sh) {
+    let allow_cell = s.settings.lock().unwrap().on("cellular");
+    let once = s.metered_once.swap(false, Ordering::SeqCst);
+    if !allow_cell && !once && platform::is_metered_network() {
+        ui.set_metered_open(true);
+        return;
+    }
     if let Some(chosen) = s.pl_chosen.lock().unwrap().take() {
         let Some((url, info)) = s.playlist.lock().unwrap().take() else { return };
         let t = ui.get_dl_type();
@@ -2646,6 +2728,7 @@ fn wire_formats(ui: &App, sh: &Sh) {
         *s.pending.lock().unwrap() = Pending::Rename;
         ui.set_text_title("Rename".into());
         ui.set_text_multiline(false);
+        ui.set_text_can_browse(false);
         ui.set_text_body("".into());
         ui.set_text_label("Title".into());
         ui.set_text_suffix("".into());
@@ -3130,11 +3213,28 @@ fn wire_history(ui: &App, sh: &Sh) {
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_metered_allow_always(move || {
+        let ui = weak.unwrap();
         s.settings.lock().unwrap().set("cellular", "1");
         s.save();
-        refresh_prefs(&weak.unwrap(), &s);
+        refresh_prefs(&ui, &s);
+        if ui.get_sheet_open() {
+            sheet_go(&ui, &s);
+        }
     });
-    ui.on_metered_allow_once(|| {});
+    let (weak, s) = (ui.as_weak(), sh.clone());
+    ui.on_metered_allow_once(move || {
+        let ui = weak.unwrap();
+        s.metered_once.store(true, Ordering::SeqCst);
+        if ui.get_sheet_open() {
+            sheet_go(&ui, &s);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_request_battery(move || {
+        platform::request_ignore_battery_optimization();
+        let ui = weak.unwrap();
+        ui.set_battery_hint(platform::battery_optimization_needed());
+    });
     let weak = ui.as_weak();
     ui.on_out_tpl_edited(move || {
         let ui = weak.unwrap();
@@ -3456,6 +3556,13 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                 apply_theme(&ui, &s.settings.lock().unwrap());
                 refresh_prefs(&ui, &s);
             }
+            if page == "languages" {
+                s.settings.lock().unwrap().set("language", v);
+                s.save();
+                apply_language(&ui, &s.settings.lock().unwrap());
+                refresh_queue_summary(&ui);
+                refresh_prefs(&ui, &s);
+            }
             return;
         }
         if key == "dynamic_color" {
@@ -3529,11 +3636,15 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                 *s.pending.lock().unwrap() = Pending::Pref(page.clone(), key.clone());
                 ui.set_text_title(d.title.into());
                 ui.set_text_multiline(false);
+                ui.set_text_extras(false);
+                ui.set_text_mono(false);
+                ui.set_text_body("".into());
+                ui.set_text_label("".into());
+                ui.set_text_error("".into());
+                ui.set_text_has_icon(false);
+                ui.set_text_can_browse(matches!(key.as_str(), "video_dir" | "audio_dir" | "custom_dir"));
                 ui.set_text_hint(text_hint(&key).into());
-                let cur = match key.as_str() {
-                    "video_dir" | "audio_dir" | "custom_dir" => s.settings.lock().unwrap().get(&key),
-                    _ => s.settings.lock().unwrap().get(&key),
-                };
+                let cur = s.settings.lock().unwrap().get(&key);
                 ui.set_text_value(cur.into());
                 ui.set_text_open(true);
             }
@@ -3708,12 +3819,19 @@ fn wire_prefs(ui: &App, sh: &Sh) {
     });
     let weak = ui.as_weak();
     ui.on_text_dismissed(move || weak.unwrap().set_text_open(false));
+    let s = sh.clone();
+    ui.on_text_browse(move || {
+        if let Pending::Pref(_, key) = s.pending.lock().unwrap().clone() {
+            let _ = platform::pick_directory(&key);
+        }
+    });
 }
 
 fn text_dialog(ui: &App, sh: &Sh, key: &str, title: &str) {
     *sh.pending.lock().unwrap() = Pending::Text(key.to_string());
     ui.set_text_title(title.into());
     ui.set_text_multiline(false);
+    ui.set_text_can_browse(false);
     let (icon_key, body, label, suffix) = match key {
         "max_rate" => ("rate_limit", "Limit the maximum download speed", "Maximum rate", "K"),
         "proxy_url" => ("proxy", "Use proxy for internet connections", "Proxy", ""),
@@ -3757,6 +3875,7 @@ fn switch_dialog(ui: &App, sh: &Sh, key: &str) {
             ui.set_text_hint("".into());
             ui.set_text_error("".into());
             ui.set_text_extras(false);
+            ui.set_text_can_browse(false);
             ui.set_text_mono(true);
             ui.set_text_multiline(true);
             if let Some(ic) = load_icon("outlined_edit") {
@@ -4714,7 +4833,7 @@ fn wire_cookies(ui: &App, sh: &Sh) {
     ui.on_cookie_edit_open_url(move || {
         let ui = weak.unwrap();
         let u = ui.get_cookie_edit_url().trim().to_string();
-        if !u.is_empty() {
+        if !u.is_empty() && !platform::open_cookie_webview(&u) {
             platform::open_url(&u);
         }
     });

@@ -64,7 +64,8 @@ configurations.all {
 dependencies {
     // Only for FileProvider (installing updates, opening files).
     implementation("androidx.core:core:1.13.1")
-    // Python, ffmpeg and QuickJS as native libraries, the same ones Seal ships.
+    // Python, ffmpeg, aria2c and QuickJS as native libraries, the same ones Seal ships.
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:aria2c:0.18.1")
 }

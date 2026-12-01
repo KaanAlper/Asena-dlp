@@ -122,7 +122,7 @@ pub const DEFS: &[Def] = &[
     d("interaction", "download_type_init", "Download type", "", Kind::Choice(DOWNLOAD_TYPE), "Use previous selection"),
     // ---- Look & feel (AppearancePreferences.kt) ----
     d("look", "dark_theme", "Dark theme", "", Kind::SwitchDialog, "On"),
-    d("look", "language", "Display language", "English", Kind::Nav, ""),
+    d("look", "language", "Display language", "Follow system", Kind::Nav, "system"),
     // ---- About (AboutPage.kt) ----
     d("about", "readme", "README", "Check the GitHub repository and the README", Kind::Action, ""),
     d("about", "release", "Latest release", "Look for changelogs and new versions", Kind::Action, ""),

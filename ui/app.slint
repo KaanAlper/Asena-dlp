@@ -1,7 +1,7 @@
-import { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem, ActionInfoRow } from "theme.slint";
+import { Theme, L, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem, ActionInfoRow } from "theme.slint";
 import { Palette } from "std-widgets.slint";
 import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Radio, Checkbox, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
-export { Theme, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem, ActionInfoRow }
+export { Theme, L, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem, ActionInfoRow }
 
 /// Seal's VideoCardV2: a Card with the thumbnail on top (state label, action button, duration over it),
 /// then title, uploader and the more button.
@@ -299,7 +299,7 @@ component CmdTaskCard inherits Rectangle {
     callback cancel();
     callback restart();
     property <color> accent: task.state == 3 ? Theme.ok : task.state == 2 ? Theme.muted : task.state == 1 ? Theme.danger : Theme.accent;
-    background: Theme.surface;
+    background: task.state == 3 ? (Theme.dark ? #1b2b20 : #e2f3e6) : task.state == 1 ? (Theme.dark ? #2c1b1b : #fae4e4) : Theme.surface;
     border-radius: Theme.r-card;
     VerticalLayout {
         padding: 16px;
@@ -467,6 +467,34 @@ component ActionPillBtn inherits Rectangle {
     pa := TouchArea { clicked => { root.clicked(); } }
 }
 
+/// PreferencesHintCard (PreferenceItems.kt / SettingsPage.kt)
+component PreferencesHintCard inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    in property <image> icon;
+    callback clicked();
+    border-radius: 24px;
+    background: ht.pressed ? Theme.surface-hi : Theme.secondary-container;
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 14px;
+        Image {
+            source: root.icon;
+            colorize: Theme.on-secondary-container;
+            width: 24px;
+            height: 24px;
+            y: (parent.height - self.height) / 2;
+        }
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text { text: root.title; color: Theme.on-secondary-container; font-size: 18px; font-weight: 500; wrap: word-wrap; }
+            if root.desc != "": Text { text: root.desc; color: Theme.on-secondary-container; font-size: 13px; wrap: word-wrap; }
+        }
+    }
+    ht := TouchArea { clicked => { root.clicked(); } }
+}
+
 /// SelectionGroupItem (SelectionGroup.kt)
 component SelectionPill inherits Rectangle {
     in property <string> text;
@@ -475,7 +503,7 @@ component SelectionPill inherits Rectangle {
     in property <color> active-fg: Theme.on-primary-fixed;
     callback clicked();
     height: 36px;
-    width: max(56px, lbl.preferred-width + 32px);
+    width: max(48px, lbl.preferred-width + 24px);
     border-radius: root.selected ? 28px : 12px;
     animate border-radius { duration: 180ms; easing: ease-out; }
     background: root.selected ? root.active-bg : ta.pressed ? Theme.surface-hi : Theme.surface;
@@ -653,6 +681,9 @@ export component App inherits Window {
     in-out property <int> page: 0;
     property <bool> wide-window: root.width >= 720px;
     in property <bool> trouble-header: false;
+    in property <bool> settings-header: false;
+    in property <bool> battery-hint: false;
+    callback request-battery();
 
     // ----- home -----
     in-out property <string> url;
@@ -1005,9 +1036,12 @@ export component App inherits Window {
     in property <image> confirm-icon;
     in property <bool> text-mono: false;
     in property <bool> text-extras: false;
+    in property <bool> text-can-browse: false;
+    callback text-browse();
     in property <bool> ytdlp-open: false;
     in-out property <int> ytdlp-channel: 1;
     in-out property <int> ytdlp-interval: 2;
+    in-out property <bool> ytdlp-menu-open: false;
     in property <bool> slider-open: false;
     in property <string> slider-title;
     in property <string> slider-text;
@@ -1074,7 +1108,7 @@ export component App inherits Window {
                 padding-right: 4px;
                 spacing: 4px;
                 IconButton { source: @image-url("icons/m/outlined_arrow_back.svg"); clicked => { root.cookie-menu-open = false; root.go-back(); } }
-                Text { horizontal-stretch: 1; text: "Cookies"; font-size: 22px; color: Theme.text; vertical-alignment: center; }
+                Text { horizontal-stretch: 1; text: L.cookies; font-size: 22px; color: Theme.text; vertical-alignment: center; }
                 IconButton { source: @image-url("icons/m/outlined_help_outline.svg"); clicked => { root.cookie-help-open = true; } }
                 IconButton { source: @image-url("icons/m/outlined_more_vert.svg"); clicked => { root.cookie-menu-open = !root.cookie-menu-open; } }
             }
@@ -1280,7 +1314,7 @@ export component App inherits Window {
                 padding-left: 4px;
                 spacing: 4px;
                 IconButton { source: @image-url("icons/m/outlined_close.svg"); clicked => { root.go-back(); } }
-                Text { text: "Log"; font-size: 18px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                Text { text: L.log; font-size: 18px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
             }
             log-flick := Flickable {
                 vertical-stretch: 1;
@@ -1331,7 +1365,7 @@ export component App inherits Window {
                 padding-left: 4px;
                 spacing: 4px;
                 IconButton { source: @image-url("icons/m/outlined_close.svg"); clicked => { root.fmt-close(); } }
-                Text { text: "Format selection"; font-size: 18px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                Text { text: L.format-selection; font-size: 18px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
             }
             Flickable {
                 width: root.width;
@@ -1519,7 +1553,7 @@ export component App inherits Window {
             HorizontalLayout {
                 padding-left: 16px;
                 height: 64px;
-                Text { text: "Downloads"; font-size: 30px; color: Theme.text; vertical-alignment: center; }
+                Text { text: L.downloads; font-size: 30px; color: Theme.text; vertical-alignment: center; }
             }
             Flickable {
                 content-width: root.width;
@@ -1528,7 +1562,7 @@ export component App inherits Window {
                     alignment: start;
                     if root.hist-total == 0: VerticalLayout {
                         padding-top: 120px;
-                        Text { text: "No downloaded media"; color: Theme.muted; font-size: 14px; font-weight: 500; horizontal-alignment: center; }
+                        Text { text: L.no-media; color: Theme.muted; font-size: 14px; font-weight: 500; horizontal-alignment: center; }
                     }
                     if root.hist-total > 0 && root.hist-searching: HorizontalLayout {
                         padding: 12px;
@@ -1767,7 +1801,7 @@ export component App inherits Window {
                             padding-left: 4px;
                             field := Field {
                                 text <=> root.url;
-                                placeholder: "Video link";
+                                placeholder: L.video-link;
                                 border-width: 0px;
                                 background: transparent;
                                 accepted => { if (root.engine-ready && root.url != "") { root.open-sheet(root.url); } }
@@ -1796,9 +1830,9 @@ export component App inherits Window {
                         filter-row := HorizontalLayout {
                             padding-top: 12px;
                             padding-bottom: 4px;
-                            spacing: 8px;
+                            spacing: 6px;
                             alignment: start;
-                            for name[i] in ["All", "Downloading", "Canceled", "Finished"]: SelectionPill {
+                            for name[i] in [L.all, L.downloading, L.canceled, L.finished]: SelectionPill {
                                 text: name;
                                 selected: i == root.filter;
                                 active-bg: Theme.tertiary-fixed;
@@ -1856,8 +1890,8 @@ export component App inherits Window {
                         padding-left: 16px;
                         padding-right: 16px;
                         spacing: 6px;
-                        Text { text: "You'll find your downloads here"; color: Theme.text; font-size: 16px; font-weight: 500; horizontal-alignment: center; wrap: word-wrap; }
-                        Text { text: "Tap on the download button or share a video link to this app to start a download"; color: Theme.muted; font-size: 14px; horizontal-alignment: center; wrap: word-wrap; }
+                        Text { text: L.empty-title; color: Theme.text; font-size: 16px; font-weight: 500; horizontal-alignment: center; wrap: word-wrap; }
+                        Text { text: L.empty-hint; color: Theme.muted; font-size: 14px; horizontal-alignment: center; wrap: word-wrap; }
                     }
                     VerticalLayout {
                         spacing: 0px;
@@ -1891,19 +1925,19 @@ export component App inherits Window {
                 Rectangle {
                     height: 56px;
                     background: qa1.pressed ? Theme.surface-hi : transparent;
-                    HorizontalLayout { padding-left: 16px; spacing: 12px; Image { source: @image-url("icons/m/outlined_cancel.svg"); colorize: Theme.text; width: 20px; height: 20px; y: (parent.height - self.height) / 2; } Text { text: "Cancel all"; color: Theme.text; font-size: 15px; vertical-alignment: center; } }
+                    HorizontalLayout { padding-left: 16px; spacing: 12px; Image { source: @image-url("icons/m/outlined_cancel.svg"); colorize: Theme.text; width: 20px; height: 20px; y: (parent.height - self.height) / 2; } Text { text: L.cancel-all; color: Theme.text; font-size: 15px; vertical-alignment: center; } }
                     qa1 := TouchArea { clicked => { root.queue-menu-open = false; root.queue-action("cancel_all"); } }
                 }
                 Rectangle {
                     height: 56px;
                     background: qa2.pressed ? Theme.surface-hi : transparent;
-                    HorizontalLayout { padding-left: 16px; spacing: 12px; Image { source: @image-url("icons/m/outlined_delete.svg"); colorize: Theme.text; width: 20px; height: 20px; y: (parent.height - self.height) / 2; } Text { text: "Remove finished"; color: Theme.text; font-size: 15px; vertical-alignment: center; } }
+                    HorizontalLayout { padding-left: 16px; spacing: 12px; Image { source: @image-url("icons/m/outlined_delete.svg"); colorize: Theme.text; width: 20px; height: 20px; y: (parent.height - self.height) / 2; } Text { text: L.remove-finished; color: Theme.text; font-size: 15px; vertical-alignment: center; } }
                     qa2 := TouchArea { clicked => { root.queue-menu-open = false; root.queue-action("clear_done"); } }
                 }
                 Rectangle {
                     height: 56px;
                     background: qa3.pressed ? Theme.surface-hi : transparent;
-                    HorizontalLayout { padding-left: 16px; spacing: 12px; Image { source: @image-url("icons/m/outlined_delete_sweep.svg"); colorize: Theme.text; width: 20px; height: 20px; y: (parent.height - self.height) / 2; } Text { text: "Clear inactive"; color: Theme.text; font-size: 15px; vertical-alignment: center; } }
+                    HorizontalLayout { padding-left: 16px; spacing: 12px; Image { source: @image-url("icons/m/outlined_delete_sweep.svg"); colorize: Theme.text; width: 20px; height: 20px; y: (parent.height - self.height) / 2; } Text { text: L.clear-inactive; color: Theme.text; font-size: 15px; vertical-alignment: center; } }
                     qa3 := TouchArea { clicked => { root.queue-menu-open = false; root.queue-action("clear_inactive"); } }
                 }
             }
@@ -1937,7 +1971,7 @@ export component App inherits Window {
                     y: (parent.height - self.height) / 2;
                 }
                 if root.wide-window: Text {
-                    text: "Download";
+                    text: L.download;
                     color: root.engine-ready ? Theme.on-accent : Theme.muted;
                     font-size: 14px;
                     font-weight: 500;
@@ -1955,6 +1989,28 @@ export component App inherits Window {
             VerticalLayout {
                 padding-bottom: 40px;
                 alignment: start;
+                if root.settings-header && root.battery-hint: VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 12px;
+                    PreferencesHintCard {
+                        title: L.battery-title;
+                        desc: L.battery-desc;
+                        icon: @image-url("icons/m/outlined_bolt.svg");
+                        clicked => { root.request-battery(); }
+                    }
+                }
+                if root.settings-header && root.update-state == 2: VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 12px;
+                    PreferencesHintCard {
+                        title: L.update-avail;
+                        desc: root.update-version;
+                        icon: @image-url("icons/m/outlined_update.svg");
+                        clicked => { root.update-popup = true; }
+                    }
+                }
                 if root.look-header: VerticalLayout {
                     padding: 18px;
                     VideoCard {
@@ -3129,7 +3185,7 @@ export component App inherits Window {
             height: 56px;
             border-radius: Theme.r;
             border-width: 1px;
-            border-color: Theme.outline;
+            border-color: root.ytdlp-menu-open ? Theme.accent : Theme.outline;
             Text { x: 16px; y: 6px; text: "Auto update"; color: Theme.muted; font-size: 12px; }
             Text {
                 x: 16px;
@@ -3139,14 +3195,32 @@ export component App inherits Window {
                 font-size: 16px;
             }
             Image { source: @image-url("icons/m/outlined_expand_more.svg"); colorize: Theme.muted; width: 24px; height: 24px; x: parent.width - 36px; y: 16px; }
-            // the dropdown menu is a tap-to-cycle selector here
-            TouchArea { clicked => { root.ytdlp-interval = Math.mod(root.ytdlp-interval + 1, 4); } }
+            TouchArea { clicked => { root.ytdlp-menu-open = !root.ytdlp-menu-open; } }
+        }
+        if root.ytdlp-menu-open: Rectangle {
+            border-radius: Theme.r;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.container-high;
+            VerticalLayout {
+                for opt[i] in ["Disabled", "Every day", "Every week", "Every month"]: Rectangle {
+                    height: 44px;
+                    background: ym.pressed ? Theme.surface-hi : transparent;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        Text { text: opt; color: i == root.ytdlp-interval ? Theme.accent : Theme.text; font-size: 15px; font-weight: i == root.ytdlp-interval ? 500 : 400; vertical-alignment: center; horizontal-stretch: 1; }
+                        if i == root.ytdlp-interval: Image { source: @image-url("icons/m/outlined_check.svg"); colorize: Theme.accent; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+                    }
+                    ym := TouchArea { clicked => { root.ytdlp-interval = i; root.ytdlp-menu-open = false; } }
+                }
+            }
         }
         HorizontalLayout {
             spacing: 8px;
             alignment: end;
-            TextBtn { text: "Cancel"; clicked => { root.ytdlp-dismissed(); } }
-            TextBtn { text: "Confirm"; clicked => { root.ytdlp-confirmed(); } }
+            TextBtn { text: "Cancel"; clicked => { root.ytdlp-menu-open = false; root.ytdlp-dismissed(); } }
+            TextBtn { text: "Confirm"; clicked => { root.ytdlp-menu-open = false; root.ytdlp-confirmed(); } }
         }
     }
     Dialog {
@@ -3217,6 +3291,10 @@ export component App inherits Window {
             spacing: 8px;
             Btn { text: "Reset"; has-icon: true; icon: @image-url("icons/m/outlined_sync.svg"); clicked => { root.text-reset(); } }
             Btn { text: "Docs"; has-icon: true; icon: @image-url("icons/m/outlined_open_in_new.svg"); clicked => { root.text-docs(); } }
+        }
+        if root.text-can-browse: HorizontalLayout {
+            alignment: start;
+            Btn { text: L.browse-folder; has-icon: true; icon: @image-url("icons/m/outlined_folder.svg"); clicked => { root.text-browse(); } }
         }
         tf := Field { text <=> root.text-value; mono: root.text-mono; multiline: root.text-multiline; min-height: root.text-multiline ? 160px : 46px; accepted => { root.text-accepted(root.text-value); } }
         HorizontalLayout {

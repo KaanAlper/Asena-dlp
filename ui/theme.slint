@@ -38,6 +38,36 @@ export global Theme {
     out property <length> r-dialog: 28px;
 }
 
+/// Runtime localized UI labels (i18n.rs: English / Türkçe).
+export global L {
+    in-out property <string> video-link: "Video link";
+    in-out property <string> download: "Download";
+    in-out property <string> all: "All";
+    in-out property <string> downloading: "Downloading";
+    in-out property <string> canceled: "Canceled";
+    in-out property <string> finished: "Finished";
+    in-out property <string> empty-title: "You'll find your downloads here";
+    in-out property <string> empty-hint: "Tap on the download button or share a video link to this app to start a download";
+    in-out property <string> cancel: "Cancel";
+    in-out property <string> confirm: "Confirm";
+    in-out property <string> save: "Save";
+    in-out property <string> discard: "Discard";
+    in-out property <string> select-all: "Select all";
+    in-out property <string> downloads: "Downloads";
+    in-out property <string> format-selection: "Format selection";
+    in-out property <string> download-playlist: "Download playlist";
+    in-out property <string> cookies: "Cookies";
+    in-out property <string> log: "Log";
+    in-out property <string> cancel-all: "Cancel all";
+    in-out property <string> remove-finished: "Remove finished";
+    in-out property <string> clear-inactive: "Clear inactive";
+    in-out property <string> browse-folder: "Browse folder";
+    in-out property <string> battery-title: "Battery configuration";
+    in-out property <string> battery-desc: "Disable battery optimizations to keep downloads running in the background";
+    in-out property <string> update-avail: "New version available";
+    in-out property <string> no-media: "No downloaded media";
+}
+
 export struct TaskItem {
     id: int,
     title: string,

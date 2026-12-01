@@ -56,6 +56,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name="dev.asena.dlp.CookieWebViewActivity"
+            android:exported="false"
+            android:label="Cookies"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
         <service
             android:name="dev.asena.dlp.DownloadService"
             android:enabled="true"

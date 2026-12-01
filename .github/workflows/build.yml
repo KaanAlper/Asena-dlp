@@ -139,3 +139,51 @@ jobs:
         with:
           name: apk
           path: dist/*.apk
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      RELEASE_INPUT: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          if [[ -n "$RELEASE_INPUT" ]]; then
+            echo "ASENA_VERSION=${RELEASE_INPUT#v}" >> "$GITHUB_ENV"
+          else
+            echo "ASENA_VERSION=0.1.0-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-${{ matrix.arch }}
+
+      - name: Desktop build libraries (Slint links against them)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libgl1-mesa-dev
+
+      - name: Build Linux release binary
+        run: cargo build --release --bin asena-dlp
+
+      - name: Package tarball
+        run: |
+          mkdir -p dist
+          tar -C target/release -czf "dist/Asena-dlp-linux-${{ matrix.arch }}.tar.gz" asena-dlp
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*.tar.gz

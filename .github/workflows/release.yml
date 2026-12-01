@@ -70,10 +70,20 @@ jobs:
           name: apk
           path: dist
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-aarch64
+          path: dist
+
       - name: Checksums
         working-directory: dist
         run: |
-          for f in *.apk; do sha256sum "$f" > "$f.sha256"; done
+          for f in *.apk *.tar.gz; do [ -e "$f" ] && sha256sum "$f" > "$f.sha256"; done
           ls -la
 
       - name: Publish
@@ -88,5 +98,13 @@ jobs:
           body: |
             ${{ inputs.notes }}
 
-            Most phones: **Asena-dlp-arm64-v8a.apk**. Not sure: **Asena-dlp-universal.apk**.
+            ### Android APKs
+            - Most phones: **Asena-dlp-arm64-v8a.apk**
+            - Older 32-bit ARM phones: **Asena-dlp-armeabi-v7a.apk**
+            - x86_64 emulators/tablets: **Asena-dlp-x86_64.apk**
+            - Not sure: **Asena-dlp-universal.apk**
+
+            ### Linux Desktop
+            - Intel / AMD 64-bit: **Asena-dlp-linux-x86_64.tar.gz**
+            - ARM64 (aarch64): **Asena-dlp-linux-aarch64.tar.gz**
           files: dist/*

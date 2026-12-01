@@ -62,7 +62,7 @@ impl Engine {
             return Ok(());
         }
         let _ = std::fs::remove_dir_all(self.data.join("packages"));
-        for (zip, dest) in [("libpython.zip.so", "python"), ("libffmpeg.zip.so", "ffmpeg")] {
+        for (zip, dest) in [("libpython.zip.so", "python"), ("libffmpeg.zip.so", "ffmpeg"), ("libaria2c.zip.so", "aria2c")] {
             let src = native.join(zip);
             if !src.exists() {
                 continue;
@@ -87,10 +87,13 @@ impl Engine {
             c = Command::new(n.join("libpython.so"));
             let py = self.python_usr();
             let ff = self.data.join("packages/ffmpeg/usr/lib");
+            let ar = self.data.join("packages/aria2c/usr/lib");
+            let cur_path = std::env::var("PATH").unwrap_or_default();
             c.env(
                 "LD_LIBRARY_PATH",
-                format!("{}:{}", ff.display(), py.join("lib").display()),
+                format!("{}:{}:{}", ff.display(), ar.display(), py.join("lib").display()),
             )
+            .env("PATH", if cur_path.is_empty() { n.display().to_string() } else { format!("{}:{}", n.display(), cur_path) })
             .env("PYTHONHOME", &py)
             .env("SSL_CERT_FILE", py.join("etc/tls/cert.pem"))
             .env("TMPDIR", self.data.join("tmp"));
@@ -379,6 +382,8 @@ pub struct Prefs {
     pub sponsor_block: bool,
     pub sponsor_block_category: String,
     pub cookies: bool,
+    #[serde(default)]
+    pub aria2c: bool,
     pub convert_audio: bool,
     /// 0 mp3, 1 m4a
     pub audio_convert_format: usize,
@@ -450,6 +455,7 @@ impl Prefs {
             sponsor_block: s.on("sponsorblock"),
             sponsor_block_category: s.get("sponsorblock_categories"),
             cookies: s.on("use_cookies") && !s.cookie_profiles.is_empty() || !s.get("cookies_file").trim().is_empty(),
+            aria2c: s.on("aria2c"),
             convert_audio: s.on("audio_convert"),
             audio_convert_format: s.idx("audio_convert_format", AUDIO_CONVERT),
             format_sorting: s.on("format_sorting"),
@@ -845,6 +851,13 @@ fn info_common(a: &mut Vec<String>, p: &Prefs) {
     }
 }
 
+fn enable_aria2c(a: &mut Vec<String>) {
+    #[cfg(target_os = "android")]
+    add(a, &["--downloader", "libaria2c.so"]);
+    #[cfg(not(target_os = "android"))]
+    add(a, &["--downloader", "aria2c"]);
+}
+
 /// `executeCustomCommandTask`: the template goes through a config file.
 pub fn build_custom_args(urls: &[String], p: &Prefs, config_file: &str) -> Vec<String> {
     let mut a = Vec::new();
@@ -852,6 +865,9 @@ pub fn build_custom_args(urls: &[String], p: &Prefs, config_file: &str) -> Vec<S
         add(&mut a, &["-P", &p.command_directory]);
     }
     add(&mut a, &["--newline"]);
+    if p.aria2c {
+        enable_aria2c(&mut a);
+    }
     if p.use_download_archive {
         add(&mut a, &["--download-archive", &p.archive_file]);
     }
@@ -908,7 +924,9 @@ pub fn build_download_args(o: &DlOpts, info: &VideoInfo, config_file: Option<&st
     } else {
         add(&mut a, &["--no-playlist"]);
     }
-    if p.concurrent_fragments > 1 {
+    if p.aria2c {
+        enable_aria2c(&mut a);
+    } else if p.concurrent_fragments > 1 {
         add(&mut a, &["--concurrent-fragments", &p.concurrent_fragments.to_string()]);
     }
     if p.extract_audio || info.vcodec.as_deref() == Some("none") {
@@ -1255,5 +1273,15 @@ mod tests {
         assert!(has(&a2, &["-o", OUTPUT_TEMPLATE_CHAPTERS]));
         assert!(a2.contains(&"--split-chapters".into()));
         assert!(has(&a2, &["-o", OUTPUT_TEMPLATE_SPLIT]));
+    }
+
+    #[test]
+    fn aria2c_replaces_concurrent_fragments() {
+        let (mut o, info) = opts();
+        o.prefs.aria2c = true;
+        o.prefs.concurrent_fragments = 8;
+        let a = build_download_args(&o, &info, None).unwrap();
+        assert!(a.contains(&"--downloader".into()));
+        assert!(!a.contains(&"--concurrent-fragments".into()));
     }
 }
