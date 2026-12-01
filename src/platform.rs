@@ -103,22 +103,32 @@ mod imp {
         .flatten()
     }
 
-    static SHARED: Mutex<Option<String>> = Mutex::new(None);
+    static SHARED: Mutex<Option<(String, bool)>> = Mutex::new(None);
 
     /// MainActivity.forwardShared (Seal's `Intent.getSharedURL`) lands here, from onCreate or onNewIntent.
     #[no_mangle]
-    pub extern "system" fn Java_dev_asena_dlp_Notifier_nativeShared(mut env: JNIEnv, _class: JClass, text: JString) {
+    pub extern "system" fn Java_dev_asena_dlp_Notifier_nativeShared(
+        mut env: JNIEnv,
+        _class: JClass,
+        text: JString,
+        quick: jni::sys::jboolean,
+    ) {
         if let Ok(t) = env.get_string(&text) {
             let t: String = t.into();
-            log::info!("shared link received: {t}");
-            *SHARED.lock().unwrap() = Some(t);
+            log::info!("shared link received (quick: {}): {t}", quick != 0);
+            *SHARED.lock().unwrap() = Some((t, quick != 0));
         }
     }
 
-    /// The link the app was opened with or sent: the data of a VIEW intent or the text of a SEND intent.
-    /// Each link is returned once.
-    pub fn take_shared_text() -> Option<String> {
+    /// The link the app was opened with or sent (the data of a VIEW intent or the text of a SEND intent), and
+    /// whether it came while the app was not on screen. Each link is returned once.
+    pub fn take_shared_text() -> Option<(String, bool)> {
         SHARED.lock().unwrap().take()
+    }
+
+    /// Like the launcher's Home: the activity goes to the background, the process and its downloads keep running.
+    pub fn move_to_back() {
+        with_env(|env, act| env.call_method(act, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)]).map(|_| ()));
     }
 
     pub fn storage_ok() -> bool {
@@ -298,8 +308,7 @@ mod imp {
             let handled = BACK_HANDLER.with(|h| h.borrow().as_ref().map(|f| f()).unwrap_or(false));
             log::info!("back pressed, handled by the UI: {handled}");
             if !handled {
-                // keep the process (and running downloads) alive, like the launcher's Home
-                with_env(|env, act| env.call_method(act, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)]).map(|_| ()));
+                move_to_back();
             }
         });
     }
@@ -551,9 +560,10 @@ mod imp {
     pub fn system_dynamic_keys() -> Option<[u32; 5]> {
         None
     }
-    pub fn take_shared_text() -> Option<String> {
+    pub fn take_shared_text() -> Option<(String, bool)> {
         None
     }
+    pub fn move_to_back() {}
     pub fn set_back_handler(_f: impl Fn() -> bool + 'static) {}
     pub fn take_cancels() -> Vec<i32> {
         Vec::new()

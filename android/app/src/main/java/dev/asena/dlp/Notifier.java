@@ -57,8 +57,9 @@ public final class Notifier {
     public static native void nativeDirPicked(String key, String path);
     /** Implemented in Rust: the Back button closes the top-most dialog or page, or backgrounds the app. */
     public static native void nativeBack();
-    /** Implemented in Rust: a link shared to (or opened with) the app, queued for the download sheet. */
-    public static native void nativeShared(String text);
+    /** Implemented in Rust: a link shared to (or opened with) the app, queued for the download sheet;
+     *  quick: show only the sheet over the app it came from. */
+    public static native void nativeShared(String text, boolean quick);
 
     private static NotificationManager nm(Context c) {
         return (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);

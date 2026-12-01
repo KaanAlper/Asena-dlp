@@ -2,6 +2,7 @@ package dev.asena.dlp;
 
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.graphics.PixelFormat;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,6 +19,7 @@ import android.view.WindowInsetsController;
 public class MainActivity extends NativeActivity {
     private static final int REQ_PICK_DIR = 901;
     private String pendingDirKey = "";
+    private boolean resumed = false;
 
     /**
      * Immersive mode: the status and navigation bars stay hidden and come back for a moment when the user
@@ -62,13 +64,29 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState); // loads the Rust library
+        // NativeActivity asks for an opaque RGB_565 surface. With an alpha channel (and the translucent theme in the
+        // manifest), a link shared from another app shows only the download sheet over that app, like Seal's
+        // QuickDownloadActivity; a normal launch paints its opaque background over the whole window as before.
+        getWindow().setFormat(PixelFormat.TRANSLUCENT);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             // draw under the camera cutout too; Slint's safe-area-insets keeps the content below it
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
-        forwardShared(getIntent());
+        forwardShared(getIntent(), true);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
     }
 
     /** Seal's MainActivity.onNewIntent: a link shared while the app is open goes straight to the download sheet. */
@@ -76,11 +94,12 @@ public class MainActivity extends NativeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        forwardShared(intent);
+        // not on screen when the link came: from another app's share sheet, so only the sheet is shown
+        forwardShared(intent, !resumed);
     }
 
     /** Seal's Intent.getSharedURL: the data of a VIEW intent or the text of a SEND intent, read once. */
-    private void forwardShared(Intent intent) {
+    private void forwardShared(Intent intent, boolean quick) {
         if (intent == null || intent.getAction() == null) return;
         String text = null;
         if (Intent.ACTION_VIEW.equals(intent.getAction())) {
@@ -91,7 +110,7 @@ public class MainActivity extends NativeActivity {
         }
         if (text == null || text.isEmpty()) return;
         try {
-            Notifier.nativeShared(text);
+            Notifier.nativeShared(text, quick);
         } catch (UnsatisfiedLinkError ignored) {
         }
     }

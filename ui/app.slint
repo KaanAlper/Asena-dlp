@@ -706,7 +706,10 @@ component Dialog inherits Rectangle {
 
 export component App inherits Window {
     title: "Asena";
-    background: Theme.bg;
+    /// A link shared from another app while Asena was not on screen: only the download sheet (and the pages it
+    /// opens) is drawn, over that app (Seal's QuickDownloadActivity). The window is translucent on Android.
+    in-out property <bool> quick-mode: false;
+    background: root.quick-mode && root.page == 0 ? transparent : Theme.bg;
     preferred-width: 390px;
     preferred-height: 800px;
     default-font-size: 15px;
@@ -1878,7 +1881,7 @@ export component App inherits Window {
     }
 
     // =================== home ===================
-    if root.page == 0: Rectangle {
+    if root.page == 0 && !root.quick-mode: Rectangle {
         // below the camera cutout: the window draws edge to edge in immersive mode
         y: root.safe-area-insets.top;
         height: root.height - root.safe-area-insets.top;
@@ -2100,6 +2103,29 @@ export component App inherits Window {
                 }
             }
             da := TouchArea { clicked => { if (root.engine-ready) { root.open-sheet(root.url); } } }
+        }
+    }
+    // quick mode, before the sheet is up (the engine may still be starting): a small card says it is on its way
+    if root.quick-mode && root.page == 0 && !root.sheet-open: Rectangle {
+        width: min(root.width - 48px, quick-row.preferred-width + 48px);
+        height: 72px;
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 48px;
+        background: Theme.container-high;
+        border-radius: Theme.r-dialog;
+        quick-row := HorizontalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 16px;
+            alignment: center;
+            Spinner { size: 28px; stroke-w: 3px; y: (parent.height - self.height) / 2; }
+            Text {
+                text: root.engine-ready ? "Asena" : root.engine-status;
+                color: Theme.text;
+                font-size: 15px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
     }
 

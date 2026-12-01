@@ -1010,6 +1010,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     {
         let weak = ui.as_weak();
         let cancel_sh = sh.clone();
+        let quick_armed = std::cell::Cell::new(false);
         share_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(700), move || {
             let Some(ui) = weak.upgrade() else { return };
             for id in platform::take_cancels() {
@@ -1035,9 +1036,19 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
                     toast(&ui, "Folder updated");
                 }
             }
-            if let Some(raw) = platform::take_shared_text() {
+            if let Some((raw, quick)) = platform::take_shared_text() {
                 match text::url_from_shared(&raw) {
-                    Some(u) => ui.set_pending_share(u.into()),
+                    Some(u) => {
+                        if quick {
+                            // QuickDownloadActivity: only the sheet, over the app the link came from
+                            ui.set_quick_mode(true);
+                            quick_armed.set(false);
+                            *cancel_sh.nav.lock().unwrap() = vec!["home".into()];
+                            show_page(&ui, &cancel_sh);
+                        }
+                        ui.set_pending_share(u.into());
+                    }
+                    None if quick => platform::move_to_back(),
                     None => toast(&ui, "Unable to match URL from shared content"),
                 }
             }
@@ -1046,6 +1057,22 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
                 ui.set_pending_share("".into());
                 ui.set_url(pending.clone());
                 ui.invoke_open_sheet(pending);
+            }
+            // The quick flow is over once its sheet (or a page it opened, such as format selection) closed and
+            // nothing it raised is still asking: the app goes back behind, the download goes on with its notification.
+            if ui.get_quick_mode() {
+                if ui.get_sheet_open() || ui.get_page() != 0 {
+                    quick_armed.set(true);
+                } else if quick_armed.get()
+                    && ui.get_pending_share().is_empty()
+                    && !ui.get_notif_perm_open()
+                    && !ui.get_metered_open()
+                    && !ui.get_confirm_open()
+                {
+                    quick_armed.set(false);
+                    platform::move_to_back();
+                    ui.set_quick_mode(false);
+                }
             }
         });
     }
