@@ -218,36 +218,11 @@ fn active_lang(st: &Settings) -> &'static str {
     i18n::resolve(&st.get("language"), &platform::system_language())
 }
 
-fn apply_language(ui: &App, st: &Settings) {
+/// The UI's @tr(...) strings (the L global too) come from the bundled .po files; English is the source text.
+fn apply_language(st: &Settings) {
     let lang = active_lang(st);
-    let t = |s: &'static str| i18n::tr(lang, s);
-    let l = ui.global::<L>();
-    l.set_video_link(t("Video link").into());
-    l.set_download(t("Download").into());
-    l.set_all(t("All").into());
-    l.set_downloading(t("Downloading").into());
-    l.set_canceled(t("Canceled").into());
-    l.set_finished(t("Finished").into());
-    l.set_empty_title(t("You'll find your downloads here").into());
-    l.set_empty_hint(t("Tap on the download button or share a video link to this app to start a download").into());
-    l.set_cancel(t("Cancel").into());
-    l.set_confirm(t("Confirm").into());
-    l.set_save(t("Save").into());
-    l.set_discard(t("Discard").into());
-    l.set_select_all(t("Select all").into());
-    l.set_downloads(t("Downloads").into());
-    l.set_format_selection(t("Format selection").into());
-    l.set_download_playlist(t("Download playlist").into());
-    l.set_cookies(t("Cookies").into());
-    l.set_log(t("Log").into());
-    l.set_cancel_all(t("Cancel all").into());
-    l.set_remove_finished(t("Remove finished").into());
-    l.set_clear_inactive(t("Clear inactive").into());
-    l.set_browse_folder(t("Browse folder").into());
-    l.set_battery_title(t("Battery configuration").into());
-    l.set_battery_desc(t("Disable battery optimizations to keep downloads running in the background").into());
-    l.set_update_avail(t("New version available").into());
-    l.set_no_media(t("No downloaded media").into());
+    i18n::set_current(lang);
+    let _ = slint::select_bundled_translation(if lang == "en" { "" } else { lang });
 }
 
 fn refresh_queue_summary(ui: &App) {
@@ -268,7 +243,7 @@ fn refresh_queue_summary(ui: &App) {
 }
 
 fn toast(ui: &App, msg: &str) {
-    ui.set_toast(msg.into());
+    ui.set_toast(i18n::tr(i18n::current(), msg).into());
     let weak = ui.as_weak();
     slint::Timer::single_shot(std::time::Duration::from_secs(4), move || {
         if let Some(ui) = weak.upgrade() {
@@ -969,7 +944,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     platform::notifications_init();
     let ui = App::new().expect("window");
     apply_theme(&ui, &settings);
-    apply_language(&ui, &settings);
+    apply_language(&settings);
     ui.set_grid_view(settings.on("grid_view"));
     let welcome = settings.get("welcome_dialog").parse::<i32>().unwrap_or(1);
     if welcome > 0 {
@@ -1812,7 +1787,8 @@ fn choice_body(key: &str) -> &'static str {
 
 /// Seal's SealDialog with radio rows: icon, centred title, dividers, Cancel and Confirm.
 fn open_choice(ui: &App, key: &str, title: &str, options: &[&str], current: &str) {
-    ui.set_choice_title(title.into());
+    let lang = i18n::current();
+    ui.set_choice_title(i18n::tr(lang, title).into());
     ui.set_choice_instant(key == "download_type_init");
     ui.set_choice_body(choice_body(key).into());
     match pref_icon("", key).and_then(load_icon) {
@@ -1825,7 +1801,7 @@ fn open_choice(ui: &App, key: &str, title: &str, options: &[&str], current: &str
     ui.set_choice_options(model(
         options
             .iter()
-            .map(|o| crate::ChoiceOption { title: (*o).into(), desc: choice_desc(key, o).into() })
+            .map(|o| crate::ChoiceOption { title: i18n::tr(lang, o).into(), desc: i18n::tr(lang, choice_desc(key, o)).into() })
             .collect(),
     ));
     ui.set_choice_index(options.iter().position(|o| o.eq_ignore_ascii_case(current)).map(|i| i as i32).unwrap_or(0));
@@ -3662,7 +3638,7 @@ fn wire_prefs(ui: &App, sh: &Sh) {
             if page == "language" {
                 s.settings.lock().unwrap().set("language", v);
                 s.save();
-                apply_language(&ui, &s.settings.lock().unwrap());
+                apply_language(&s.settings.lock().unwrap());
                 refresh_queue_summary(&ui);
                 refresh_prefs(&ui, &s);
             }
@@ -5088,6 +5064,8 @@ fn bootstrap(weak: Weak<App>, sh: Sh) {
             return;
         }
     }
+    // an install from before the unpacked copy existed
+    let _ = sh.engine.unpack_ytdlp();
     match sh.engine.ytdlp_version() {
         Some(v) => {
             *sh.ytdlp_version.lock().unwrap() = v;

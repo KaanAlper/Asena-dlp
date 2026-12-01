@@ -1,7 +1,12 @@
 use std::io::Write;
 
 fn main() {
-    let cfg = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
+    // translations/<lang>/LC_MESSAGES/asena-dlp.po (tools/gen-translations.py); msgids are the plain English texts
+    let cfg = slint_build::CompilerConfiguration::new()
+        .with_style("fluent-dark".into())
+        .with_bundled_translations("translations")
+        .with_default_translation_context(slint_build::DefaultTranslationContext::None);
+    println!("cargo:rerun-if-changed=translations");
     slint_build::compile_with_config("ui/app.slint", cfg).unwrap();
     println!("cargo:rerun-if-env-changed=ASENA_VERSION");
 

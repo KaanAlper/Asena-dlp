@@ -43,7 +43,7 @@
 - **Cookie Profiles & Embedded WebView** — Manage Netscape `cookies.txt` profiles, sign in via Android's embedded WebView to capture cookies directly, and configure custom User-Agent headers.
 - **Material You Dynamic Color Engine** — Full Monet/HCT tonal palette generator with 5 palette styles (`TonalSpot`, `Spritz`, `FruitSalad`, `Vibrant`, `Monochrome`), Android 12+ wallpaper dynamic color, AMOLED high contrast, and dark/light/system themes.
 - **Downloads History & Backup** — Filterable download library with media details, quick open/share, and JSON export/import backup.
-- **Multilingual UI** — English and Türkçe (`Follow system`, `English`, `Türkçe`) with instant live switching.
+- **Multilingual UI** — English plus the 46 languages Seal is translated into (Türkçe, Deutsch, 日本語, العربية, español…), following the system language or chosen in Look & feel, with instant live switching.
 - **Android & Linux Desktop** — One shared Rust + Slint codebase targeting Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `universal`) and Linux (`x86_64`, `aarch64`).
 
 ---
@@ -92,6 +92,7 @@ Android APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `universal`) are built autom
 ## 🙏 Credits
 
 - [**Seal**](https://github.com/JunkFood02/Seal) — Original Android app, UI/UX design, and download architecture (GPL-3.0).
+- **Seal's translators** — Every language other than English and the hand-written Türkçe comes from Seal's translations ([Hosted Weblate](https://hosted.weblate.org/projects/seal/)), matched string by string by `tools/gen-translations.py`.
 - [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) & [**youtubedl-android**](https://github.com/JunkFood02/youtubedl-android) — Media extraction engine and Android runtime libraries.
 - [**FFmpeg**](https://ffmpeg.org/) & [**aria2**](https://aria2.github.io/) — Media processing and high-speed downloads.
 - [**Slint**](https://slint.dev/) & [**material-colors**](https://crates.io/crates/material-colors) — Native Rust UI toolkit and Material 3 HCT color utilities.

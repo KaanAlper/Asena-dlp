@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.view.View;
 import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
@@ -50,15 +51,16 @@ public class MainActivity extends NativeActivity {
         }
     }
 
-    /** Slint leaves Back unhandled, so it ends up here; Rust closes what is open instead of finishing. */
+    /** Android 12 and older: Slint leaves Back unhandled, so it ends up here. */
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        try {
-            Notifier.nativeBack();
-        } catch (UnsatisfiedLinkError e) {
-            super.onBackPressed();
-        }
+        sendBack();
+    }
+
+    /** Rust closes what is open, or sends the app to the background, instead of finishing the activity. */
+    private void sendBack() {
+        Notifier.nativeBack();
     }
 
     @Override
@@ -68,6 +70,13 @@ public class MainActivity extends NativeActivity {
         // manifest), a link shared from another app shows only the download sheet over that app, like Seal's
         // QuickDownloadActivity; a normal launch paints its opaque background over the whole window as before.
         getWindow().setFormat(PixelFormat.TRANSLUCENT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Android 13+ with enableOnBackInvokedCallback (and required from targetSdk 36): Back no longer reaches
+            // onBackPressed. Slint registers its own callback at PRIORITY_DEFAULT, which finishes the activity when
+            // its UI ignores the key; ours sits above it.
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_OVERLAY, this::sendBack);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             // draw under the camera cutout too; Slint's safe-area-insets keeps the content below it
             WindowManager.LayoutParams lp = getWindow().getAttributes();

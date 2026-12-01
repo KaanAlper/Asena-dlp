@@ -402,8 +402,9 @@ mod imp {
             let loc = env
                 .call_static_method("java/util/Locale", "getDefault", "()Ljava/util/Locale;", &[])?
                 .l()?;
-            let lang = env.call_method(&loc, "getLanguage", "()Ljava/lang/String;", &[])?.l()?;
-            rust_string(env, lang)
+            // the full tag ("zh-Hant-TW", "pt-BR"): the language alone cannot tell the Chinese scripts apart
+            let tag = env.call_method(&loc, "toLanguageTag", "()Ljava/lang/String;", &[])?.l()?;
+            rust_string(env, tag)
         })
         .unwrap_or_else(|| "en".into())
     }

@@ -47,6 +47,33 @@ impl Engine {
         self.data.join("yt-dlp.version")
     }
 
+    /// yt-dlp's zipapp unpacked: Python cannot cache compiled modules inside a zip, so every run compiled
+    /// what it imported again (about 0.4 s on a desktop, several times that on a phone).
+    fn unpacked_dir(&self) -> PathBuf {
+        self.data.join("yt-dlp-unpacked")
+    }
+
+    /// The unpacked copy, when it was made from the installed release.
+    fn unpacked_ytdlp(&self) -> Option<PathBuf> {
+        let dir = self.unpacked_dir();
+        let made_from = std::fs::read_to_string(dir.join(".tag")).ok()?;
+        (Some(made_from.trim().to_string()) == self.installed_tag() && dir.join("__main__.py").exists()).then_some(dir)
+    }
+
+    /// Unpacks the installed zipapp once per release. On failure the zipapp keeps being run as before.
+    pub fn unpack_ytdlp(&self) -> Result<(), String> {
+        let Some(tag) = self.installed_tag() else { return Ok(()) };
+        if self.unpacked_ytdlp().is_some() {
+            return Ok(());
+        }
+        let dir = self.unpacked_dir();
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = std::fs::File::open(self.ytdlp_file()).map_err(|e| e.to_string())?;
+        let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+        archive.extract(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(".tag"), tag).map_err(|e| e.to_string())
+    }
+
     fn python_usr(&self) -> PathBuf {
         self.data.join("packages/python/usr")
     }
@@ -100,11 +127,12 @@ impl Engine {
         } else {
             c = Command::new("python3");
         }
-        c.arg(self.ytdlp_file())
-            .env("HOME", &self.data)
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .env("PYTHONUNBUFFERED", "1")
-            .stdin(Stdio::null());
+        match self.unpacked_ytdlp() {
+            // `python <dir>` runs the directory's __main__.py like the zipapp, and keeps __pycache__ in it
+            Some(dir) => c.arg(dir),
+            None => c.arg(self.ytdlp_file()).env("PYTHONDONTWRITEBYTECODE", "1"),
+        };
+        c.env("HOME", &self.data).env("PYTHONUNBUFFERED", "1").stdin(Stdio::null());
         c.args(self.common_args());
         c
     }
@@ -162,6 +190,7 @@ impl Engine {
         let url = format!("https://github.com/{}/releases/latest/download/yt-dlp", Self::repo(nightly));
         crate::update::download(&url, &self.ytdlp_file(), progress)?;
         std::fs::write(self.version_file(), &tag).map_err(|e| e.to_string())?;
+        let _ = self.unpack_ytdlp();
         Ok(tag)
     }
 
