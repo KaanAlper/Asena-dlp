@@ -3,6 +3,34 @@ import { Palette } from "std-widgets.slint";
 import { Icon, IconButton, Btn, TextBtn, Label, Section, Field, Switch, Radio, Checkbox, Tile, ValueRow, Modal, PrefRow, LargeBar } from "parts.slint";
 export { Theme, L, TaskItem, PrefItem, TemplateItem, ShortcutItem, SwatchItem, ChoiceOption, PlaylistEntry, HistoryRow, FormatCell, FormatLine, SubChip, CmdTaskItem, CookieProfileItem, UrlCheckItem, ActionInfoRow }
 
+/// Animated Material 3 indeterminate CircularProgressIndicator.
+component Spinner inherits Rectangle {
+    in property <length> size: 36px;
+    in property <length> stroke-w: 3.5px;
+    in property <color> tint: Theme.accent;
+    width: size;
+    height: size;
+    property <angle> a0: mod(animation-tick(), 1100ms) / 1100ms * 360deg;
+    property <angle> a1: a0 + 230deg;
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.tint;
+        stroke-width: root.stroke-w;
+        MoveTo { x: 50 + 42 * sin(root.a0); y: 50 - 42 * cos(root.a0); }
+        ArcTo {
+            radius-x: 42;
+            radius-y: 42;
+            x: 50 + 42 * sin(root.a1);
+            y: 50 - 42 * cos(root.a1);
+            large-arc: true;
+            sweep: true;
+        }
+    }
+}
+
 /// Seal's VideoCardV2: a Card with the thumbnail on top (state label, action button, duration over it),
 /// then title, uploader and the more button.
 component VideoCard inherits Rectangle {
@@ -27,7 +55,7 @@ component VideoCard inherits Rectangle {
                 border-radius: Theme.r-chip / 2;
                 state-text := Text {
                     x: 4px;
-                    text: task.state == 0 ? "Downloading" : task.state == 1 ? "Downloaded" : task.state == 2 ? "Error" : task.state == 3 ? "Canceled" : task.state == 4 ? "Enqueued" : "Fetching video info";
+                    text: task.state == 0 ? (task.progress > 0.005 ? "Downloading · " + round(task.progress * 100) + "%" : "Downloading") : task.state == 1 ? "Downloaded" : task.state == 2 ? "Error" : task.state == 3 ? "Canceled" : task.state == 4 ? "Enqueued" : "Fetching video info";
                     color: #ffffff;
                     font-size: 11px;
                     vertical-alignment: center;
@@ -50,9 +78,24 @@ component VideoCard inherits Rectangle {
                     x: 14px;
                     y: 14px;
                 }
+                // determinate ring: a faint full track, then the progress arc on top. The viewbox keeps
+                // the path in 64x64 coordinates; without it Slint stretches the arc's bounds to fill the box.
                 if (task.state == 0 || task.state == 3) && task.progress > 0.005: Path {
                     width: 64px;
                     height: 64px;
+                    viewbox-width: 64;
+                    viewbox-height: 64;
+                    stroke: Theme.action-fg.with-alpha(0.25);
+                    stroke-width: 4px;
+                    MoveTo { x: 32; y: 2; }
+                    ArcTo { radius-x: 30; radius-y: 30; x: 32; y: 62; sweep: true; }
+                    ArcTo { radius-x: 30; radius-y: 30; x: 32; y: 2; sweep: true; }
+                }
+                if (task.state == 0 || task.state == 3) && task.progress > 0.005: Path {
+                    width: 64px;
+                    height: 64px;
+                    viewbox-width: 64;
+                    viewbox-height: 64;
                     stroke: Theme.action-fg;
                     stroke-width: 4px;
                     MoveTo { x: 32; y: 2; }
@@ -64,6 +107,14 @@ component VideoCard inherits Rectangle {
                         large-arc: task.progress > 0.5;
                         sweep: true;
                     }
+                }
+                // indeterminate ring while the link's info is fetched or the download has no percentage yet
+                if task.state == 5 || (task.state == 0 && task.progress <= 0.005): Spinner {
+                    x: -4px;
+                    y: -4px;
+                    size: 72px;
+                    stroke-w: 4px;
+                    tint: Theme.action-fg;
                 }
                 TouchArea { clicked => { root.action(); } }
             }
@@ -82,7 +133,7 @@ component VideoCard inherits Rectangle {
             VerticalLayout {
                 padding: 12px;
                 spacing: 3px;
-                Text { text: task.title; color: Theme.text; font-size: 14px; font-weight: 500; wrap: word-wrap; max-height: 40px; overflow: elide; }
+                Text { text: task.title; color: Theme.text; font-size: 14px; font-weight: 500; wrap: task.state == 5 ? no-wrap : word-wrap; max-height: 40px; overflow: elide; }
                 if task.uploader != "": Text { text: task.uploader; color: Theme.muted; font-size: 12px; overflow: elide; }
                 if task.state == 2: Text { text: task.detail; color: Theme.danger; font-size: 12px; overflow: elide; }
             }
@@ -124,6 +175,16 @@ component VideoListCard inherits Rectangle {
                 border-radius: 3px;
                 ldur := Text { x: 4px; text: task.duration; color: #ffffff; font-size: 10px; vertical-alignment: center; height: parent.height; }
             }
+            if task.state == 5 || (task.state == 0 && task.progress <= 0.005): Rectangle {
+                background: #00000066;
+                Spinner { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 32px; stroke-w: 3px; tint: #ffffff; }
+            }
+            if task.state == 0 && task.progress > 0.005: Rectangle {
+                y: parent.height - 3px;
+                height: 3px;
+                background: #00000066;
+                Rectangle { x: 0; width: parent.width * min(task.progress, 1.0); background: Theme.accent; }
+            }
             TouchArea { clicked => { root.action(); } }
         }
         VerticalLayout {
@@ -132,7 +193,7 @@ component VideoListCard inherits Rectangle {
             padding-right: 4px;
             spacing: 2px;
             alignment: start;
-            Text { text: task.title; color: Theme.text; font-size: 14px; font-weight: 500; wrap: word-wrap; max-height: 36px; overflow: elide; }
+            Text { text: task.title; color: Theme.text; font-size: 14px; font-weight: 500; wrap: task.state == 5 ? no-wrap : word-wrap; max-height: 36px; overflow: elide; }
             if task.uploader != "": Text { text: task.uploader; color: Theme.muted; font-size: 12px; overflow: elide; }
             Text {
                 text: task.state == 0 ? (task.progress > 0.005 ? "Downloading · " + round(task.progress * 100) + "%" : "Downloading") : task.state == 1 ? "Downloaded" : task.state == 2 ? (task.detail != "" ? task.detail : "Error") : task.state == 3 ? "Canceled" : task.state == 4 ? "Enqueued" : "Fetching video info";
@@ -262,34 +323,6 @@ component FlatChip inherits Rectangle {
     ca := TouchArea { clicked => { root.clicked(); } }
 }
 
-/// Animated Material 3 indeterminate CircularProgressIndicator.
-component Spinner inherits Rectangle {
-    in property <length> size: 36px;
-    in property <length> stroke-w: 3.5px;
-    in property <color> tint: Theme.accent;
-    width: size;
-    height: size;
-    property <angle> a0: mod(animation-tick(), 1100ms) / 1100ms * 360deg;
-    property <angle> a1: a0 + 230deg;
-    Path {
-        width: parent.width;
-        height: parent.height;
-        viewbox-width: 100;
-        viewbox-height: 100;
-        stroke: root.tint;
-        stroke-width: root.stroke-w;
-        MoveTo { x: 50 + 42 * sin(root.a0); y: 50 - 42 * cos(root.a0); }
-        ArcTo {
-            radius-x: 42;
-            radius-y: 42;
-            x: 50 + 42 * sin(root.a1);
-            y: 50 - 42 * cos(root.a1);
-            large-arc: true;
-            sweep: true;
-        }
-    }
-}
-
 /// CustomCommandTaskItem (DownloadQueueItem.kt)
 component CmdTaskCard inherits Rectangle {
     in property <CmdTaskItem> task;
@@ -324,6 +357,8 @@ component CmdTaskCard inherits Rectangle {
                     if task.progress > 0.005: Path {
                         width: 24px;
                         height: 24px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
                         stroke: root.accent;
                         stroke-width: 3px;
                         MoveTo { x: 12; y: 1.5; }
@@ -1068,6 +1103,61 @@ export component App inherits Window {
 
     callback open-page(string);
     callback go-back();
+
+    /// Android Back: closes the top-most dialog, sheet or menu, then leaves selection modes, then goes one
+    /// page back. Each step calls the same handler as that surface's own dismiss/close/back button.
+    /// Returns false on the home page with nothing open, so the activity can be sent to the background.
+    public function handle-back() -> bool {
+        // dialogs, top-most first (later in the file draws on top)
+        if (root.update-popup && (root.update-state == 1 || root.update-state == 2)) { root.update-popup = false; return true; }
+        if (root.metered-open) { root.metered-open = false; return true; }
+        if (root.out-tpl-open) { root.out-tpl-open = false; return true; }
+        if (root.shortcuts-dlg-open) { root.shortcuts-dlg-open = false; return true; }
+        if (root.cmd-tpl-open) { root.cmd-tpl-open = false; return true; }
+        if (root.notif-perm-open) { root.notif-perm-open = false; return true; }
+        if (root.hist-import-open) { root.hist-import-open = false; return true; }
+        if (root.hist-export-open) { root.hist-export-open = false; return true; }
+        if (root.welcome-open) { root.welcome-dismiss(); return true; }
+        if (root.sb-open) { root.sb-open = false; return true; }
+        if (root.subdir-open) { root.subdir-open = false; return true; }
+        if (root.tpl-help-open) { root.tpl-help-open = false; return true; }
+        if (root.fmt-thumb-open) { root.fmt-thumb-open = false; return true; }
+        if (root.fmt-clip-dialog-open) { root.fmt-clip-dialog-open = false; return true; }
+        if (root.saved-url-open) { root.saved-url-open = false; return true; }
+        if (root.multi-url-open) { root.multi-url-open = false; return true; }
+        if (root.cookie-quick-open) { root.cookie-quick-open = false; return true; }
+        if (root.cookie-help-open) { root.cookie-help-open = false; return true; }
+        if (root.cookie-edit-open) { root.cookie-edit-open = false; return true; }
+        if (root.text-open) { root.text-dismissed(); return true; }
+        if (root.slider-open) { root.slider-dismissed(); return true; }
+        if (root.ytdlp-open) { root.ytdlp-dismissed(); return true; }
+        if (root.hist-remove-open) { root.hist-remove-open = false; return true; }
+        if (root.hist-detail-open) { root.hist-detail-open = false; return true; }
+        if (root.info-open) { root.info-open = false; return true; }
+        if (root.range-open) { root.range-dismissed(); return true; }
+        if (root.subs-open) { root.subs-dismiss(); return true; }
+        if (root.confirm-open) { root.confirm-no(); return true; }
+        if (root.choice-open) { root.choice-dismissed(); return true; }
+        if (root.cmd-sheet-open) { root.cmd-sheet-open = false; return true; }
+        if (root.menu-task >= 0) { root.task-menu(-1); return true; }
+        if (root.aq-open) { root.aq-open = false; return true; }
+        if (root.vq-open) { root.vq-open = false; return true; }
+        if (root.sheet-open) { root.close-sheet(); return true; }
+        // drop-down menus
+        if (root.queue-menu-open) { root.queue-menu-open = false; return true; }
+        if (root.cookie-menu-open) { root.cookie-menu-open = false; return true; }
+        if (root.fmt-menu-open) { root.fmt-menu-open = false; return true; }
+        if (root.hist-more-open) { root.hist-more-open = false; return true; }
+        if (root.tpl-menu-open) { root.tpl-menu-open = false; return true; }
+        if (root.ytdlp-menu-open) { root.ytdlp-menu-open = false; return true; }
+        // pages, as their own back/close buttons do
+        if (root.page == 5) { if (root.hist-select) { root.hist-long(-1); } else { root.hist-close(); } return true; }
+        if (root.page == 2 && root.tpl-select-mode) { root.tpl-multi-exit(); return true; }
+        if (root.page == 6) { root.fmt-close(); return true; }
+        if (root.page == 4) { root.pl-close(); return true; }
+        if (root.page != 0) { root.go-back(); return true; }
+        false
+    }
     callback open-sheet(string);
     callback close-sheet();
     callback task-menu(int);
@@ -1113,6 +1203,7 @@ export component App inherits Window {
                 IconButton { source: @image-url("icons/m/outlined_more_vert.svg"); clicked => { root.cookie-menu-open = !root.cookie-menu-open; } }
             }
             Flickable {
+                content-width: self.width;
                 vertical-stretch: 1;
                 content-height: cookie-list.preferred-height;
                 cookie-list := VerticalLayout {
@@ -1270,6 +1361,7 @@ export component App inherits Window {
                 Text { text: "Running tasks"; font-size: 18px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
             }
             Flickable {
+                content-width: self.width;
                 vertical-stretch: 1;
                 content-height: cmd-list.preferred-height;
                 cmd-list := VerticalLayout {
@@ -1769,14 +1861,19 @@ export component App inherits Window {
     if root.page == 0: Rectangle {
         VerticalLayout {
             HorizontalLayout {
-                padding: 10px;
-                height: 64px;
-                IconButton { source: @image-url("icons/m/outlined_settings.svg"); clicked => { root.open-page("settings"); } }
+                padding-top: 24px;
+                padding-bottom: 8px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 8px;
+                height: 80px;
+                IconButton { width: 48px; height: 48px; icon-size: 26px; source: @image-url("icons/m/outlined_settings.svg"); clicked => { root.open-page("settings"); } }
                 Rectangle { }
-                IconButton { source: @image-url("icons/m/outlined_terminal.svg"); clicked => { root.open-page("tasks"); } }
-                IconButton { source: @image-url("icons/m/outlined_subscriptions.svg"); clicked => { root.hist-open(); } }
+                IconButton { width: 48px; height: 48px; icon-size: 26px; source: @image-url("icons/m/outlined_terminal.svg"); clicked => { root.open-page("tasks"); } }
+                IconButton { width: 48px; height: 48px; icon-size: 26px; source: @image-url("icons/m/outlined_subscriptions.svg"); clicked => { root.hist-open(); } }
             }
             Flickable {
+                content-width: self.width;
                 VerticalLayout {
                     padding-left: 22px;
                     padding-right: 22px;
@@ -1986,6 +2083,7 @@ export component App inherits Window {
     if root.page == 1: VerticalLayout {
         LargeBar { title: root.prefs-title; back-clicked => { root.go-back(); } }
         Flickable {
+            content-width: self.width;
             VerticalLayout {
                 padding-bottom: 40px;
                 alignment: start;
@@ -2135,6 +2233,7 @@ export component App inherits Window {
                 if !root.tpl-select-mode: IconButton { source: @image-url("icons/m/outlined_more_vert.svg"); clicked => { root.tpl-menu-open = !root.tpl-menu-open; } }
             }
             Flickable {
+                content-width: self.width;
                 vertical-stretch: 1;
                 content-height: tpl-list-box.preferred-height;
                 tpl-list-box := VerticalLayout {
@@ -2331,6 +2430,7 @@ export component App inherits Window {
             }
         }
         Flickable {
+            content-width: self.width;
             VerticalLayout {
                 padding: 20px;
                 padding-top: 6px;
@@ -2426,6 +2526,7 @@ export component App inherits Window {
         border-top-right-radius: Theme.r-dialog;
         TouchArea { }
         Flickable {
+            content-width: self.width;
             sheet-content := VerticalLayout {
                 alignment: start;
                 padding-top: 10px;
@@ -2497,6 +2598,7 @@ export component App inherits Window {
                     Image { source: @image-url("icons/m/outlined_error_outline.svg"); colorize: Theme.text; width: 40px; height: 40px; x: (parent.width - self.width) / 2; }
                     Text { text: "Could not fetch video info"; font-size: 16px; font-weight: 500; color: Theme.text; horizontal-alignment: center; }
                     Flickable {
+                        content-width: self.width;
                         height: min(err-txt.preferred-height + 8px, 240px);
                         content-height: err-txt.preferred-height + 8px;
                         err-txt := Text { width: parent.width; text: root.sheet-error; font-size: 12px; font-family: "monospace"; color: Theme.muted; wrap: word-wrap; }
@@ -2752,6 +2854,7 @@ export component App inherits Window {
         border-top-right-radius: Theme.r-dialog;
         TouchArea { }
         Flickable {
+            content-width: self.width;
             content-height: menu-content.preferred-height;
             menu-content := VerticalLayout {
                 width: parent.width;
@@ -2897,6 +3000,7 @@ export component App inherits Window {
         border-top-right-radius: Theme.r-dialog;
         TouchArea { }
         Flickable {
+            content-width: self.width;
             content-height: cmd-sheet-box.preferred-height;
             cmd-sheet-box := VerticalLayout {
                 width: parent.width;
@@ -3027,6 +3131,7 @@ export component App inherits Window {
         dismissed => { root.subs-dismiss(); }
         if root.subs-searchable: Field { text <=> root.subs-search; placeholder: "Search in subtitles"; }
         Flickable {
+            content-width: self.width;
             height: min(root.subs-all.length * 48px, 300px);
             VerticalLayout {
                 for c in root.subs-all: Rectangle {
@@ -3372,6 +3477,7 @@ export component App inherits Window {
         Text { text: "Tap to open webpage for generating new cookies:"; color: Theme.text; font-size: 14px; wrap: word-wrap; }
         Rectangle { height: 1px; background: Theme.border; }
         Flickable {
+            content-width: self.width;
             height: min(quick-cookie-list.preferred-height, 220px);
             content-height: quick-cookie-list.preferred-height;
             quick-cookie-list := VerticalLayout {
@@ -3416,6 +3522,7 @@ export component App inherits Window {
         dismissed => { root.multi-url-open = false; }
         Rectangle { height: 1px; background: Theme.border; }
         Flickable {
+            content-width: self.width;
             height: min(clip-list.preferred-height, 300px);
             content-height: clip-list.preferred-height;
             clip-list := VerticalLayout {
@@ -3463,6 +3570,7 @@ export component App inherits Window {
         dismissed => { root.saved-url-open = false; }
         Rectangle { height: 1px; background: Theme.border; }
         Flickable {
+            content-width: self.width;
             height: min(saved-list.preferred-height, 300px);
             content-height: saved-list.preferred-height;
             saved-list := VerticalLayout {
@@ -3644,6 +3752,7 @@ export component App inherits Window {
         title: "User guide";
         dismissed => { root.welcome-dismiss(); }
         Flickable {
+            content-width: self.width;
             height: min(wel-col.preferred-height, 360px);
             content-height: wel-col.preferred-height;
             wel-col := VerticalLayout {
@@ -3835,6 +3944,7 @@ export component App inherits Window {
         dismissed => { root.shortcuts-dlg-open = false; }
         Text { text: "Edit the custom shortcuts that can be used to compose command templates."; color: Theme.text; font-size: 14px; wrap: word-wrap; }
         Flickable {
+            content-width: self.width;
             height: min(sc-list.preferred-height, 220px);
             content-height: sc-list.preferred-height;
             sc-list := VerticalLayout {
@@ -3957,6 +4067,7 @@ export component App inherits Window {
         has-icon: true;
         dismissed => { root.update-popup = false; }
         Flickable {
+            content-width: self.width;
             height: min(upd-notes.preferred-height + 8px, 240px);
             content-height: upd-notes.preferred-height + 8px;
             upd-notes := Text { width: parent.width; text: root.update-notes; color: Theme.text; font-size: 13px; wrap: word-wrap; }

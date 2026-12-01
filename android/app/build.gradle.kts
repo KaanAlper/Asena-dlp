@@ -12,7 +12,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.asena.dlp"
+        applicationId = "com.kaanalper.asenadlp"
         minSdk = 26
         targetSdk = 34
         versionCode = appVersionCode

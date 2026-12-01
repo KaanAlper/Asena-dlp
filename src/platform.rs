@@ -301,6 +301,27 @@ mod imp {
         *DIR_PICKED.lock().unwrap() = Some((k, p));
     }
 
+    thread_local! {
+        static BACK_HANDLER: std::cell::RefCell<Option<Box<dyn Fn() -> bool>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Installed on the UI thread: returns true when it closed something, false to leave the app.
+    pub fn set_back_handler(f: impl Fn() -> bool + 'static) {
+        BACK_HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+    }
+
+    /// MainActivity.onBackPressed lands here (any thread); the UI decides on the Slint event loop.
+    #[no_mangle]
+    pub extern "system" fn Java_dev_asena_dlp_Notifier_nativeBack(_env: JNIEnv, _class: JClass) {
+        let _ = slint::invoke_from_event_loop(|| {
+            let handled = BACK_HANDLER.with(|h| h.borrow().as_ref().map(|f| f()).unwrap_or(false));
+            if !handled {
+                // keep the process (and running downloads) alive, like the launcher's Home
+                with_env(|env, act| env.call_method(act, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)]).map(|_| ()));
+            }
+        });
+    }
+
     pub fn take_cancels() -> Vec<i32> {
         std::mem::take(&mut *CANCELS.lock().unwrap())
     }
@@ -551,6 +572,7 @@ mod imp {
     pub fn take_shared_text() -> Option<String> {
         None
     }
+    pub fn set_back_handler(_f: impl Fn() -> bool + 'static) {}
     pub fn take_cancels() -> Vec<i32> {
         Vec::new()
     }

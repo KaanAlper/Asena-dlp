@@ -10,12 +10,13 @@ export component IconButton inherits Rectangle {
     in property <image> source;
     in property <color> tint: Theme.text;
     in property <bool> dot: false;
+    in property <length> icon-size: 22px;
     callback clicked();
     width: 44px;
     height: 44px;
     border-radius: Theme.r;
     background: ta.pressed ? Theme.surface-hi : transparent;
-    Icon { source: root.source; tint: root.tint; width: 22px; height: 22px; }
+    Icon { source: root.source; tint: root.tint; width: root.icon-size; height: root.icon-size; }
     if root.dot: Rectangle {
         x: parent.width - 15px;
         y: 9px;
@@ -124,6 +125,9 @@ export component Field inherits Rectangle {
             font-size: 15px;
             font-family: root.mono ? "monospace" : "";
             single-line: !root.multiline;
+            vertical-alignment: root.multiline ? top : center;
+            // a long link must scroll inside the field, not widen it past the screen
+            min-width: 0px;
             wrap: root.multiline ? word-wrap : no-wrap;
             selection-background-color: Theme.accent-dim;
             selection-foreground-color: Theme.on-accent;

@@ -48,6 +48,8 @@ public final class Notifier {
     public static native void nativeCookies(String url, String netscape);
     /** Implemented in Rust: MainActivity SAF folder picker returns resolved directory path. */
     public static native void nativeDirPicked(String key, String path);
+    /** Implemented in Rust: the Back button closes the top-most dialog or page, or backgrounds the app. */
+    public static native void nativeBack();
 
     private static NotificationManager nm(Context c) {
         return (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);

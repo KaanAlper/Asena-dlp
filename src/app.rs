@@ -82,7 +82,7 @@ fn page_title(id: &str) -> &'static str {
         "update" => "Auto update",
         "credits" => "Credits",
         "dark" => "Dark theme",
-        "languages" => "Language",
+        "language" => "Language",
         "trouble" => "Troubleshooting",
         _ => "Settings",
     }
@@ -388,7 +388,7 @@ fn about_rows(st: &Settings) -> Vec<PrefItem> {
         row("credits", 5, "Credits", "Credits and libre software", false, "outlined_auto_awesome", true),
         row("auto_update", 8, "Auto update", "Automatically check for the latest version on GitHub", on, if on { "outlined_update" } else { "outlined_update_disabled" }, true),
         row("version", 5, "Version", APP_VERSION, false, "outlined_info", true),
-        row("package", 5, "Package name", "dev.asena.dlp", false, "", true),
+        row("package", 5, "Package name", "com.kaanalper.asenadlp", false, "", true),
     ]
 }
 
@@ -652,7 +652,7 @@ fn pref_items(sh: &Shared, page: &str) -> Vec<PrefItem> {
         v.push(pref_on("dark", pref("high_contrast", 1, "High contrast", "", st.on("high_contrast"), "")));
         return v;
     }
-    if page == "languages" {
+    if page == "language" {
         let cur = st.get("language");
         let cur = if cur.is_empty() { "system" } else { cur.as_str() };
         let lang = active_lang(&st);
@@ -993,6 +993,11 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
     wire_formats(&ui, &sh);
     wire_confirm(&ui, &sh);
     wire_updates(&ui, &sh);
+
+    {
+        let weak = ui.as_weak();
+        platform::set_back_handler(move || weak.upgrade().map(|ui| ui.invoke_handle_back()).unwrap_or(false));
+    }
 
     // Seal's MainActivity: a link shared to the app (or opened with asena://) opens the download sheet.
     let share_timer = slint::Timer::default();
@@ -3517,6 +3522,7 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                 return;
             }
             ("network", "cookies") | ("trouble", "cookies") => return push_page(&ui, &s, "cookies"),
+            ("format", "subtitle_page") => return push_page(&ui, &s, "subtitle"),
             ("trouble", "issue_asena") => return platform::open_url(&format!("{REPO_URL}/issues")),
             ("trouble", "issue_ytdlp") => return platform::open_url("https://github.com/yt-dlp/yt-dlp/issues/3766"),
             ("about", "readme") => return platform::open_url(REPO_URL),
@@ -3527,7 +3533,7 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                 let text = if key == "version" {
                     format!("Asena {APP_VERSION}\nyt-dlp {}\nABI {}", s.ytdlp_version.lock().unwrap(), update::abi())
                 } else {
-                    "dev.asena.dlp".to_string()
+                    "com.kaanalper.asenadlp".to_string()
                 };
                 platform::copy_text(&text);
                 return toast(&ui, "Info copied to clipboard");
@@ -3556,7 +3562,7 @@ fn wire_prefs(ui: &App, sh: &Sh) {
                 apply_theme(&ui, &s.settings.lock().unwrap());
                 refresh_prefs(&ui, &s);
             }
-            if page == "languages" {
+            if page == "language" {
                 s.settings.lock().unwrap().set("language", v);
                 s.save();
                 apply_language(&ui, &s.settings.lock().unwrap());
