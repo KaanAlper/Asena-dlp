@@ -288,7 +288,8 @@ export component PrefRow inherits Rectangle {
             padding-left: 16px;
             padding-right: 16px;
             spacing: 16px;
-            Icon { source: @image-url("icons/m/outlined_info.svg"); tint: Theme.text; width: 24px; height: 24px; }
+            // a fixed-width icon straight in a VerticalLayout caps the layout's max width (and the page's) at its own
+            HorizontalLayout { alignment: start; Icon { source: @image-url("icons/m/outlined_info.svg"); tint: Theme.text; width: 24px; height: 24px; } }
             Text { text: item.desc; color: Theme.text; font-size: 14px; wrap: word-wrap; }
         }
         if item.kind == 14: Rectangle { height: 1px; background: Theme.border; }

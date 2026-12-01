@@ -128,7 +128,12 @@ impl Engine {
     }
 
     pub fn ytdlp_version(&self) -> Option<String> {
+        let started = std::time::Instant::now();
         let out = self.command().arg("--version").output().ok()?;
+        #[cfg(target_os = "android")]
+        log::info!("yt-dlp --version (interpreter start) took {:?}", started.elapsed());
+        #[cfg(not(target_os = "android"))]
+        let _ = started;
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -169,11 +174,16 @@ impl Engine {
         info_common(&mut a, p);
         a.push("--".into());
         a.push(url.into());
+        let started = std::time::Instant::now();
         let out = self
             .command()
             .args(&a)
             .output()
             .map_err(|e| format!("could not start the engine: {e}"))?;
+        #[cfg(target_os = "android")]
+        log::info!("probe took {:?}", started.elapsed());
+        #[cfg(not(target_os = "android"))]
+        let _ = started;
         if !out.status.success() {
             return Err(last_error(&String::from_utf8_lossy(&out.stderr)));
         }
@@ -192,15 +202,8 @@ impl Engine {
 
     /// Seal's `fetchVideoInfoFromUrl`: the full info of one video (id, extractor, vcodec...).
     pub fn video_info(&self, url: &str, p: &Prefs, playlist_index: Option<usize>) -> Result<VideoInfo, String> {
-        let mut a: Vec<String> = Vec::new();
-        info_common(&mut a, p);
-        auto_subs(&mut a, p);
-        match playlist_index {
-            Some(i) => add(&mut a, &["--playlist-items", &i.to_string(), "--dump-json"]),
-            None => add(&mut a, &["--dump-single-json"]),
-        }
-        add(&mut a, &["-R", "1", "--no-playlist", "--socket-timeout", "5", "--"]);
-        a.push(url.into());
+        let a = video_info_args(url, p, playlist_index);
+        let started = std::time::Instant::now();
         let out = self
             .command()
             .args(&a)
@@ -209,6 +212,10 @@ impl Engine {
         if !out.status.success() {
             return Err(last_error(&String::from_utf8_lossy(&out.stderr)));
         }
+        #[cfg(target_os = "android")]
+        log::info!("video_info took {:?}", started.elapsed());
+        #[cfg(not(target_os = "android"))]
+        let _ = started;
         let v: VideoInfo = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
         // keep yt-dlp's full answer: the download reads it back instead of extracting the link a second time
         if playlist_index.is_none() && !v.id.is_empty() {
@@ -990,6 +997,21 @@ pub fn build_download_args(o: &DlOpts, info: &VideoInfo, config_file: Option<&st
         o.playlist_url.clone()
     });
     Ok(a)
+}
+
+/// The yt-dlp arguments of `Engine::video_info`. Two calls with the same arguments give the same answer,
+/// which is what lets the app reuse a fetch started ahead of time.
+pub fn video_info_args(url: &str, p: &Prefs, playlist_index: Option<usize>) -> Vec<String> {
+    let mut a: Vec<String> = Vec::new();
+    info_common(&mut a, p);
+    auto_subs(&mut a, p);
+    match playlist_index {
+        Some(i) => add(&mut a, &["--playlist-items", &i.to_string(), "--dump-json"]),
+        None => add(&mut a, &["--dump-single-json"]),
+    }
+    add(&mut a, &["-R", "1", "--no-playlist", "--socket-timeout", "5", "--"]);
+    a.push(url.into());
+    a
 }
 
 fn info_json_path(p: &Prefs, id: &str) -> String {

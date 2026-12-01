@@ -42,6 +42,13 @@ public final class Notifier {
 
     private Notifier() {}
 
+    // NativeActivity opens libasena_dlp.so with its own loader, which does not make the Rust JNI exports
+    // visible to Java. Loading it here too (dlopen returns the same, already open handle) binds the
+    // native methods below; without it every call threw UnsatisfiedLinkError.
+    static {
+        System.loadLibrary("asena_dlp");
+    }
+
     /** Implemented in Rust: the notification's Cancel button asks the queue to cancel a task. */
     public static native void nativeCancel(int taskId);
     /** Implemented in Rust: CookieWebViewActivity returns captured Netscape cookies. */

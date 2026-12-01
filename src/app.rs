@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 // the numbers the UI uses for a task's state
 const RUNNING: i32 = 0;
@@ -162,7 +162,12 @@ struct Shared {
     saved_sel: Mutex<Option<usize>>,
     tpl_checked: Mutex<std::collections::HashSet<u32>>,
     metered_once: std::sync::atomic::AtomicBool,
+    /// `video_info` fetches started when the download sheet opens, by their yt-dlp arguments.
+    prefetched: Mutex<HashMap<String, InfoSlot>>,
 }
+
+/// One fetch in flight or done: the result once it is there, and the signal that it arrived.
+type InfoSlot = Arc<(Mutex<Option<Result<VideoInfo, String>>>, Condvar)>;
 
 impl Shared {
     fn save(&self) {
@@ -958,6 +963,7 @@ pub fn run(data: PathBuf, native: Option<PathBuf>) {
         saved_sel: Mutex::new(None),
         tpl_checked: Mutex::new(std::collections::HashSet::new()),
         metered_once: std::sync::atomic::AtomicBool::new(false),
+        prefetched: Mutex::new(HashMap::new()),
     });
 
     platform::notifications_init();
@@ -1372,6 +1378,7 @@ fn proceed_with_urls(ui: &App, s: &Sh, urls: Vec<String>) {
     ui.set_sheet_error("".into());
     refresh_sheet(ui, s);
     ui.set_sheet_open(true);
+    prefetch_for_sheet(ui, s);
 }
 
 fn wire_sheet(ui: &App, sh: &Sh) {
@@ -1528,6 +1535,8 @@ fn wire_sheet(ui: &App, sh: &Sh) {
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_close_sheet(move || {
         s.probe_gen.fetch_add(1, Ordering::SeqCst);
+        // a prefetch nobody will read: its thread finishes into a slot that is dropped with it
+        s.prefetched.lock().unwrap().clear();
         *s.pl_chosen.lock().unwrap() = None;
         let ui = weak.unwrap();
         ui.set_sheet_input(false);
@@ -1542,12 +1551,14 @@ fn wire_sheet(ui: &App, sh: &Sh) {
         let ui = weak.unwrap();
         set_sheet_type(&ui, t);
         refresh_sheet(&ui, &s);
+        prefetch_for_sheet(&ui, &s);
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_sheet_mode(move |m| {
         let ui = weak.unwrap();
         ui.set_use_fmt(m);
         refresh_sheet(&ui, &s);
+        prefetch_for_sheet(&ui, &s);
     });
     let (weak, s) = (ui.as_weak(), sh.clone());
     ui.on_sheet_chip(move |key| {
@@ -1957,6 +1968,73 @@ fn wire_playlist(ui: &App, sh: &Sh) {
     ui.on_range_dismissed(move || weak.unwrap().set_range_open(false));
 }
 
+/// Seal: the configure dialog edits the DownloadPreferences of this one download.
+fn sheet_prefs(ui: &App, st: &Settings, data: &std::path::Path) -> Prefs {
+    let mut prefs = Prefs::from_settings(st, data);
+    prefs.extract_audio = ui.get_opt_audio();
+    prefs.download_playlist = ui.get_opt_playlist();
+    prefs.download_subtitle = ui.get_opt_subs();
+    prefs.embed_subtitle = ui.get_opt_subs();
+    prefs.merge_to_mkv = ui.get_opt_subs() || st.on("merge_to_mkv");
+    prefs.create_thumbnail = ui.get_opt_thumb();
+    prefs.sponsor_block = ui.get_opt_sponsor();
+    prefs
+}
+
+/// Starts the `video_info` that "Continue" in the download sheet will need, as soon as the sheet shows the link:
+/// on a phone most of a YouTube fetch is QuickJS solving the player's challenge, and this runs it while the
+/// user is still choosing. Keyed by the exact yt-dlp arguments, so a later call only reuses an identical fetch.
+fn prefetch_for_sheet(ui: &App, sh: &Sh) {
+    let urls = sh.sheet_urls.lock().unwrap().clone();
+    if urls.len() != 1 || ui.get_sheet_input() || ui.get_dl_type() == 2 || ui.get_opt_custom() {
+        return;
+    }
+    let st = sh.settings.lock().unwrap().clone();
+    let prefs = if ui.get_use_fmt() {
+        let mut p = Prefs::from_settings(&st, &sh.data);
+        p.extract_audio = ui.get_dl_type() == 0;
+        p
+    } else {
+        sheet_prefs(ui, &st, &sh.data)
+    };
+    let key = engine::video_info_args(&urls[0], &prefs, None).join("\u{1f}");
+    let slot: InfoSlot = Arc::new((Mutex::new(None), Condvar::new()));
+    {
+        let mut m = sh.prefetched.lock().unwrap();
+        if m.contains_key(&key) {
+            return;
+        }
+        m.insert(key, slot.clone());
+    }
+    let (s, url) = (sh.clone(), urls[0].clone());
+    std::thread::spawn(move || {
+        let res = s.engine.video_info(&url, &prefs, None);
+        *slot.0.lock().unwrap() = Some(res);
+        slot.1.notify_all();
+    });
+}
+
+/// `Engine::video_info`, served by a matching prefetch when there is one (waiting for it if it is still running).
+fn video_info_cached(sh: &Sh, url: &str, prefs: &Prefs, idx: Option<usize>) -> Result<VideoInfo, String> {
+    if idx.is_none() {
+        let key = engine::video_info_args(url, prefs, None).join("\u{1f}");
+        let slot = sh.prefetched.lock().unwrap().remove(&key);
+        if let Some(slot) = slot {
+            let waited = std::time::Instant::now();
+            let mut res = slot.0.lock().unwrap();
+            while res.is_none() {
+                res = slot.1.wait(res).unwrap();
+            }
+            #[cfg(target_os = "android")]
+            log::info!("video_info served by the prefetch, waited {:?}", waited.elapsed());
+            #[cfg(not(target_os = "android"))]
+            let _ = waited;
+            return res.take().unwrap();
+        }
+    }
+    sh.engine.video_info(url, prefs, idx)
+}
+
 fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>, items: Option<Vec<usize>>) {
     if !platform::storage_ok() {
         platform::request_storage();
@@ -1968,15 +2046,7 @@ fn begin_download(ui: &App, sh: &Sh, url: &str, info: Option<Info>, items: Optio
         ui.set_notif_perm_open(true);
     }
     let st = sh.settings.lock().unwrap().clone();
-    // Seal: the configure dialog edits the DownloadPreferences of this one download.
-    let mut prefs = Prefs::from_settings(&st, &sh.data);
-    prefs.extract_audio = ui.get_opt_audio();
-    prefs.download_playlist = ui.get_opt_playlist();
-    prefs.download_subtitle = ui.get_opt_subs();
-    prefs.embed_subtitle = ui.get_opt_subs();
-    prefs.merge_to_mkv = ui.get_opt_subs() || st.on("merge_to_mkv");
-    prefs.create_thumbnail = ui.get_opt_thumb();
-    prefs.sponsor_block = ui.get_opt_sponsor();
+    let prefs = sheet_prefs(ui, &st, &sh.data);
     let custom = ui.get_opt_custom().then(|| st.selected().map(|t| t.template.clone())).flatten();
     let _ = std::fs::create_dir_all(sh.data.join("tmp"));
 
@@ -2256,7 +2326,7 @@ fn start_prepare(sh: &Sh, weak: &Weak<App>, id: i32) {
     let (s, w) = (sh.clone(), weak.clone());
     std::thread::spawn(move || {
         let idx = (opts.playlist_item > 0).then_some(opts.playlist_item);
-        let res = s.engine.video_info(&opts.url, &opts.prefs, idx);
+        let res = video_info_cached(&s, &opts.url, &opts.prefs, idx);
         if ctl.cancelled.load(Ordering::SeqCst) {
             return; // cancel_task already moved the state
         }
@@ -2547,7 +2617,7 @@ fn open_formats(ui: &App, sh: &Sh, url: &str, audio: bool) {
     std::thread::spawn(move || {
         let mut prefs = Prefs::from_settings(&s.settings.lock().unwrap(), &s.data);
         prefs.extract_audio = audio;
-        let res = s.engine.video_info(&url, &prefs, None);
+        let res = video_info_cached(&s, &url, &prefs, None);
         if s.probe_gen.load(Ordering::SeqCst) != gen {
             return;
         }

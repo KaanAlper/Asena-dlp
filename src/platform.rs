@@ -109,7 +109,9 @@ mod imp {
     #[no_mangle]
     pub extern "system" fn Java_dev_asena_dlp_Notifier_nativeShared(mut env: JNIEnv, _class: JClass, text: JString) {
         if let Ok(t) = env.get_string(&text) {
-            *SHARED.lock().unwrap() = Some(t.into());
+            let t: String = t.into();
+            log::info!("shared link received: {t}");
+            *SHARED.lock().unwrap() = Some(t);
         }
     }
 
@@ -294,6 +296,7 @@ mod imp {
     pub extern "system" fn Java_dev_asena_dlp_Notifier_nativeBack(_env: JNIEnv, _class: JClass) {
         let _ = slint::invoke_from_event_loop(|| {
             let handled = BACK_HANDLER.with(|h| h.borrow().as_ref().map(|f| f()).unwrap_or(false));
+            log::info!("back pressed, handled by the UI: {handled}");
             if !handled {
                 // keep the process (and running downloads) alive, like the launcher's Home
                 with_env(|env, act| env.call_method(act, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)]).map(|_| ()));
